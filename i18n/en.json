@@ -52,5 +52,9 @@
   "history.now": "Now",
   "history.empty": "Collecting readings…",
   "history.reading": "%1:%2 ago · %3",
-  "reading.firmware": "%1 °C · built-in"
+  "reading.firmware": "%1 °C · built-in",
+  "boost": "Full speed",
+  "boost.off": "For %1 minutes, then back to your curve",
+  "boost.on": "Until %1, then back to %2",
+  "tooltip.boost": "%1 °C · full speed until %2"
 }

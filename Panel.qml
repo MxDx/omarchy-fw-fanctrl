@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
 import qs.Commons
@@ -25,6 +26,14 @@ Panel {
   property var steps: []
   property bool busy: false
 
+  // { until, back } for the running boost. Kept in a file, so it still ends on
+  // time after the shell restarts.
+  property var boost: null
+  property bool boostLoaded: false
+  readonly property bool boosting: info !== null && info.boosting
+  readonly property string boostEnd: boosting && boost
+    ? new Date(boost.until).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat) : ""
+
   property var samples: []
   property bool showHistory: false
 
@@ -39,13 +48,15 @@ Panel {
   readonly property bool editing: editName !== ""
   readonly property var editPoint: editing ? editPoints[editIndex] || editPoints[0] : null
   readonly property string editTarget: editing && info ? Model.saveName(editName, info.config) : ""
-  // Keyboard/hover row: 0 is the management switch, 1 the power switch, then one per curve.
+  // Keyboard/hover row: 0 is the management switch, 1 the power switch, 2 the boost
+  // switch, then one per curve.
+  readonly property int firstCurve: 3
   property int cursorIndex: -1
 
   readonly property var curves: info ? info.curves : []
   readonly property bool controlled: info !== null && info.controlled
   readonly property bool hot: info !== null && info.temperature >= 95
-  readonly property var cursorCurve: cursorIndex > 1 && cursorIndex <= curves.length + 1 ? curves[cursorIndex - 2] : null
+  readonly property var cursorCurve: cursorIndex >= firstCurve ? curves[cursorIndex - firstCurve] || null : null
 
   // Switching with power uses fw-fanctrl's own battery rule, so it goes on
   // working without the bar. The rule only applies while no curve is forced.
@@ -57,7 +68,7 @@ Panel {
   readonly property string shownName: !info ? "" : !byPower ? info.strategy
     : showBattery ? info.batteryStrategy : info.defaultStrategy
   readonly property var shownCurve: Model.find(curves, shownName)
-  readonly property bool shownRuns: controlled && info.strategy === shownName
+  readonly property bool shownRuns: controlled && !boosting && info.strategy === shownName
   // The processor's own sensor. fw-fanctrl follows the hottest one in the
   // laptop, which can be another part. NaN when it cannot be read.
   property real cpuTemperature: NaN
@@ -70,6 +81,7 @@ Panel {
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property string barTooltip: info === null ? (loaded ? strings.t("tooltip.offline") : "")
+    : controlled && boosting && boost ? strings.t("tooltip.boost").arg(degrees).arg(boostEnd)
     : controlled ? strings.t("tooltip").arg(degrees).arg(whole(info.speed)).arg(info.strategy)
     : strings.t("tooltip.firmware").arg(degrees)
 
@@ -138,6 +150,20 @@ Panel {
 
   function toggleManaged() { if (info && !editing) run([[controlled ? "pause" : "resume"]]) }
 
+  function toggleBoost() {
+    if (!info || editing || busy || !controlled) return
+    if (boosting) { endBoost(); return }
+    boost = { until: Date.now() + Model.BOOST_TIME, back: info.isDefault ? "" : info.strategy }
+    boostFile.setText(JSON.stringify(boost) + "\n")
+    if (info.config.strategies[Model.BOOST]) run([["use", Model.BOOST]])
+    else changeConfig(Model.withBoost, [["use", Model.BOOST]])
+  }
+
+  function endBoost() {
+    var back = boost && Model.find(curves, boost.back) ? boost.back : ""
+    run([back ? ["use", back] : ["reset"]])
+  }
+
   function makeDefault() {
     if (!info || info.strategy === "") return
     var name = info.strategy
@@ -202,6 +228,7 @@ Panel {
   function activateCursor() {
     if (cursorIndex === 0) toggleManaged()
     else if (cursorIndex === 1) togglePower()
+    else if (cursorIndex === 2) toggleBoost()
     else if (cursorCurve) selectCurve(cursorCurve.name)
   }
 
@@ -218,11 +245,23 @@ Panel {
     command: ["timeout", "5", "fw-fanctrl", "--output-format", "JSON", "print", "all"]
     stdout: StdioCollector { id: output }
     onExited: function(code) {
-      root.info = code === 0 ? Model.parse(output.text) : null
+      root.info = Model.underBoost(code === 0 ? Model.parse(output.text) : null, root.boost, root.onBattery)
       root.loaded = true
       if (root.info) root.samples = Model.record(root.samples, Date.now(), root.info.temperature, root.controlled ? root.info.speed : null)
+      if (root.boosting && root.boostLoaded && Model.boostOver(root.boost, Date.now())) root.endBoost()
       if (root.pollAgain) { root.pollAgain = false; Qt.callLater(root.poll) }
     }
+  }
+
+  FileView {
+    id: boostFile
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/fw-fanctrl-boost.json"
+    watchChanges: true
+    atomicWrites: true
+    printErrors: false
+    onLoaded: { root.boost = Model.readBoost(text()); root.boostLoaded = true }
+    onLoadFailed: root.boostLoaded = true
+    onFileChanged: reload()
   }
 
   Process {
@@ -294,7 +333,7 @@ Panel {
           else if (root.editPoint) root.movePoint(root.editIndex, root.editPoint.temp, root.editPoint.speed - dy)
         } else if (dx !== 0 && root.byPower) root.showBattery = dx > 0
         else if (dy !== 0 && root.info)
-          root.cursorIndex = Math.max(0, Math.min(root.curves.length + 1, root.cursorIndex + dy))
+          root.cursorIndex = Math.max(0, Math.min(root.curves.length + root.firstCurve - 1, root.cursorIndex + dy))
       }
       onActivateRequested: root.editing ? root.saveEdit() : root.activateCursor()
       onCloseRequested: root.editing ? root.cancelEdit() : root.close()
@@ -601,6 +640,20 @@ Panel {
               onHovered: function(isHovered) { root.cursorIndex = isHovered ? 1 : -1 }
               onClicked: root.togglePower()
             }
+            Toggle {
+              width: parent.width
+              enabled: root.controlled
+              opacity: enabled ? 1 : 0.5
+              label: strings.t("boost")
+              description: root.boostEnd !== "" ? strings.t("boost.on").arg(root.boostEnd).arg(root.info.strategy)
+                : strings.t("boost.off").arg(root.whole(Model.BOOST_TIME / 60000))
+              checked: root.boosting
+              hasCursor: root.cursorIndex === 2
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onHovered: function(isHovered) { root.cursorIndex = isHovered ? 2 : -1 }
+              onClicked: root.toggleBoost()
+            }
           }
 
           PanelSeparator { visible: root.info !== null && !root.editing; foreground: root.foreground }
@@ -667,14 +720,14 @@ Panel {
                 height: implicitHeight
                 foreground: root.foreground
                 current: isCurrent
-                hasCursor: root.cursorIndex === index + 2
+                hasCursor: root.cursorIndex === index + root.firstCurve
 
                 MouseArea {
                   anchors.fill: parent
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onEntered: root.cursorIndex = row.index + 2
-                  onExited: if (root.cursorIndex === row.index + 2) root.cursorIndex = -1
+                  onEntered: root.cursorIndex = row.index + root.firstCurve
+                  onExited: if (root.cursorIndex === row.index + root.firstCurve) root.cursorIndex = -1
                   onClicked: root.selectCurve(row.entry.name)
                 }
 

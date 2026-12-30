@@ -17,6 +17,8 @@ kernel's `cros_ec` fan driver, which fails to load on some Framework laptops.
 - **History**: the temperature and fan speed over the last ten minutes, to see
   whether a curve keeps the laptop cool or has the fans going up and down.
 - **Switch with power**: one curve when plugged in, another on battery.
+- **Full speed** for ten minutes, before a long build for example, then back to
+  what was running.
 - Click a curve to use it, or **Make default** to keep it after a restart.
 - **Edit curve**: drag points, double-click to add one, right-click to remove one.
   **Reaction** sets how long a rise in temperature takes to speed the fans up.
@@ -70,6 +72,11 @@ command and reads the CPU temperature from `/sys/class/hwmon`. Saving or deletin
 power ask the fw-fanctrl service to update its own config,
 `/etc/fw-fanctrl/config.json`, after reloading it so that edits made by hand
 are kept.
+
+The first time you use **Full speed** it adds a curve called `full-speed-boost` to
+that config, which the panel does not list. The end time is kept in
+`~/.local/state/omarchy/fw-fanctrl-boost.json`. The panel ends the boost, so if
+the shell is not running the fans stay at full speed until it is.
 
 Switching with power uses fw-fanctrl's own `strategyOnDischarging` setting, so it
 keeps working when the shell is not running.

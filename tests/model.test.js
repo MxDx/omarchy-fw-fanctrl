@@ -87,6 +87,18 @@ const slept = M.record(past, past[60].time + 60000, 40, null)
 assert.equal(M.historyRuns(slept, "temp").length, 2); assert.equal(M.historyRuns(slept, "speed").length, 1)
 assert.equal(M.record(past, 5, 40, 1).length, 1); assert.equal(M.sampleAt([], 5), null); assert.equal(M.sampleAt(past, 5), null)
 
+// Boost
+const boosted = JSON.parse(M.withBoost(both))
+same(Object.keys(boosted.strategies), ["lazy", "medium", M.BOOST]); assert.equal(boosted.defaultStrategy, "medium")
+const during = () => M.parse(reply({ strategy: M.BOOST, default: false }, boosted))
+assert.equal(during().boosting, true); assert.equal(during().curves.length, 2)
+const under = (boost, battery) => { const i = M.underBoost(during(), boost, battery); return [i.strategy, i.isDefault] }
+same([under({ back: "" }, false), under({ back: "" }, true), under({ back: "lazy" }, false), under(null, false), under({ back: "gone" }, false)],
+  [["medium", true], ["lazy", true], ["lazy", false], ["medium", true], ["medium", true]])
+same(M.readBoost('{"until":5,"back":"lazy"}'), { until: 5, back: "lazy" }); same(M.readBoost('{"until":5,"back":"<b>"}'), { until: 5, back: "" })
+for (const bad of ["", "null", "{}", '{"until":"5"}']) assert.equal(M.readBoost(bad), null)
+same([null, { until: 1000 }, { until: 2000 }, { until: 9e9 }].map(b => M.boostOver(b, 1000)), [true, true, false, true])
+
 // Sensors
 assert.equal(M.sensorPath("/sys/class/hwmon/hwmon6/temp1_input\n"), "/sys/class/hwmon/hwmon6/temp1_input")
 for (const bad of ["", "/etc/passwd", "/sys/class/hwmon/hwmon6/../x/temp1_input"]) assert.equal(M.sensorPath(bad), "")

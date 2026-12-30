@@ -8,6 +8,10 @@ var NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$/
 var LOW = 30
 var HIGH = 100
 
+// The full-speed curve behind the boost switch. It is kept out of the list.
+var BOOST = "full-speed-boost"
+var BOOST_TIME = 10 * 60 * 1000
+
 function number(value, low, high) {
   var n = Number(value)
   return value !== null && value !== "" && isFinite(n) ? Math.max(low, Math.min(high, n)) : null
@@ -55,7 +59,7 @@ function parse(text) {
   if (temp === null) return null
   var data = (raw.configuration && raw.configuration.data) || {}
   var all = data.strategies || {}
-  var curves = Object.keys(all).filter(function(n) { return NAME.test(n) }).slice(0, 12)
+  var curves = Object.keys(all).filter(function(n) { return NAME.test(n) && n !== BOOST }).slice(0, 12)
     .map(function(n) { return { name: n, points: points(all[n] && all[n].speedCurve), average: averageOf(all[n]) } })
   function known(name) { return find(curves, String(name)) ? String(name) : "" }
   return {
@@ -63,6 +67,7 @@ function parse(text) {
     speed: number(raw.speed, 0, 100) || 0,
     controlled: raw.active === true,
     isDefault: raw["default"] === true,
+    boosting: raw.strategy === BOOST,
     strategy: known(raw.strategy),
     defaultStrategy: known(data.defaultStrategy),
     batteryStrategy: data.strategyOnDischarging ? known(data.strategyOnDischarging) : "",
@@ -276,4 +281,32 @@ function sampleAt(samples, time) {
   for (var i = 0; i < samples.length; i++)
     if (!best || Math.abs(samples[i].time - time) < Math.abs(best.time - time)) best = samples[i]
   return best && Math.abs(best.time - time) <= GAP ? best : null
+}
+
+// ---- Boost: full speed for a while. `back` is the curve that had been picked
+// by hand, or "" when fw-fanctrl was following its defaults.
+function withBoost(config) {
+  if (!config || !config.strategies) return ""
+  var next = copy(config)
+  next.strategies[BOOST] = { fanSpeedUpdateFrequency: 1, movingAverageInterval: 1, speedCurve: [{ temp: 0, speed: 100 }] }
+  return encode(next)
+}
+
+function readBoost(text) {
+  var raw
+  try { raw = JSON.parse(String(text || "").slice(0, 1000)) } catch (e) { return null }
+  if (!raw || typeof raw.until !== "number") return null
+  return { until: raw.until, back: NAME.test(raw.back) ? raw.back : "" }
+}
+
+// Over once its time is up, and also when that time makes no sense.
+function boostOver(boost, now) { return !boost || !(boost.until > now && boost.until - now <= BOOST_TIME) }
+
+// What the panel shows during a boost: the curve that will come back.
+function underBoost(info, boost, onBattery) {
+  if (!info || !info.boosting) return info
+  var back = boost && find(info.curves, boost.back) ? boost.back : ""
+  info.isDefault = back === ""
+  info.strategy = back || (onBattery && info.batteryStrategy) || info.defaultStrategy
+  return info
 }
