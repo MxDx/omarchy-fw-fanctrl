@@ -79,11 +79,15 @@ fw-fanctrl and the curves you saved stay as they are.
 
 ## What it changes
 
-The plugin runs as your user and uses no network. It runs the `fw-fanctrl`
-command, reads the CPU temperature from `/sys/class/hwmon`, and uses the
-clipboard when you press **Copy** or **Paste a curve**. Saving or deleting a curve, and changing a default, ask the fw-fanctrl service to update its own config,
-`/etc/fw-fanctrl/config.json`, after reloading it so that edits made by hand
-are kept.
+The plugin runs as your user and uses no network. It reads fw-fanctrl's status
+from its socket in `/run/fw-fanctrl`, every ten seconds, or every two while the
+panel is open. If that fails it runs the `fw-fanctrl` command instead, which it
+also uses for every change. It reads the CPU temperature from `/sys/class/hwmon`,
+and uses the clipboard when you press **Copy** or **Paste a curve**.
+
+Saving or deleting a curve, and changing a default, ask the fw-fanctrl service to
+update its own config, `/etc/fw-fanctrl/config.json`, after reloading it so that
+edits made by hand are kept.
 
 The first time you use **Full speed** it adds a curve called `full-speed-boost` to
 that config, which the panel does not list. The end time is kept in

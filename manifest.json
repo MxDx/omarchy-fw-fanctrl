@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.mxdx.fw-fanctrl",
   "name": "Fan Control",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "author": "Maxime",
   "license": "MIT",
   "description": "Pick, compare and edit fw-fanctrl fan curves for Framework laptops, with the CPU temperature in the bar",

@@ -123,8 +123,8 @@ Panel {
   function whole(value) { return Commons.I18n.formatNumber(Math.round(value)) }
 
   function poll() {
-    if (reader.running) pollAgain = true
-    else reader.running = true
+    if (status.busy) pollAgain = true
+    else status.ask()
   }
 
   function run(list) {
@@ -367,12 +367,10 @@ Panel {
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  Process {
-    id: reader
-    command: ["timeout", "5", "fw-fanctrl", "--output-format", "JSON", "print", "all"]
-    stdout: StdioCollector { id: output }
-    onExited: function(code) {
-      root.info = Model.underBoost(code === 0 ? Model.parse(output.text) : null, root.boost, root.onBattery)
+  FanStatus {
+    id: status
+    onAnswered: function(info) {
+      root.info = Model.underBoost(info, root.boost, root.onBattery)
       root.loaded = true
       if (root.info) root.samples = Model.record(root.samples, Date.now(), root.info.temperature, root.controlled ? root.info.speed : null)
       root.checkAlerts()
