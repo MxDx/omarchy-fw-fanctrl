@@ -72,6 +72,12 @@ same(M.readAt(lazy, 5, 1), { temp: 30, speed: 15 }); same(M.readAt(lazy, 140, 1)
 const full = config(); for (let i = 0; i < 20; i++) full.strategies["c" + i] = strategy(lazy)
 assert.equal(M.withDefault(full, "medium"), "")
 
+// Reaction time
+assert.equal(info.curves[0].average, 30)
+same([null, {}, { movingAverageInterval: "" }, { movingAverageInterval: 5 }, { movingAverageInterval: 9e9 }].map(M.averageOf), [20, 20, 20, 5, 100])
+const timed = a => { const s = JSON.parse(M.withCurve(config(), "lazy", "mine", lazy, a)).strategies.mine; return [s.movingAverageInterval, s.fanSpeedUpdateFrequency] }
+same([null, 5, 15, 40, 90].map(timed), [[30, 5], [5, 2], [15, 3], [40, 5], [40, 5]])
+
 // Sensors
 assert.equal(M.sensorPath("/sys/class/hwmon/hwmon6/temp1_input\n"), "/sys/class/hwmon/hwmon6/temp1_input")
 for (const bad of ["", "/etc/passwd", "/sys/class/hwmon/hwmon6/../x/temp1_input"]) assert.equal(M.sensorPath(bad), "")

@@ -17,6 +17,7 @@ kernel's `cros_ec` fan driver, which fails to load on some Framework laptops.
 - **Switch with power**: one curve when plugged in, another on battery.
 - Click a curve to use it, or **Make default** to keep it after a restart.
 - **Edit curve**: drag points, double-click to add one, right-click to remove one.
+  **Reaction** sets how long a rise in temperature takes to speed the fans up.
 - A switch between fw-fanctrl and the laptop's built-in fan control.
 
 Editing one of fw-fanctrl's own curves saves a copy, such as `medium-custom`.
@@ -55,6 +56,7 @@ fw-fanctrl and the curves you saved stay as they are.
 | Up / Down | Move between curves | Change the fan speed |
 | Left / Right | Plugged in / On battery | Choose a point |
 | `[` / `]` | | Lower or raise the temperature |
+| `-` / `+` | | React more calmly or faster |
 | Enter | Use the curve | Save |
 | Esc | Close | Cancel |
 

@@ -29,6 +29,9 @@ Panel {
   property string editName: ""
   property var editPoints: []
   property int editIndex: 0
+  // Seconds averaged; editTimed once the slider has changed it.
+  property int editAverage: 20
+  property bool editTimed: false
   property bool deleteArmed: false
   readonly property bool editing: editName !== ""
   readonly property var editPoint: editing ? editPoints[editIndex] || editPoints[0] : null
@@ -142,6 +145,8 @@ Panel {
     if (!shownCurve || busy) return
     editPoints = Model.draft(shownCurve.points)
     editIndex = Math.max(0, editPoints.length - 2)
+    editAverage = shownCurve.average
+    editTimed = false
     deleteArmed = false
     failure = ""
     cursorIndex = -1
@@ -153,10 +158,10 @@ Panel {
   function saveEdit() {
     if (!editing || busy) return
     var source = editName, name = editTarget, points = editPoints
-    var assign = byPower, battery = showBattery
+    var assign = byPower, battery = showBattery, average = editTimed ? editAverage : null
     cancelEdit()
     changeConfig(function(config) {
-      var text = Model.withCurve(config, source, name, points)
+      var text = Model.withCurve(config, source, name, points, average)
       return text && assign ? Model.withSource(JSON.parse(text), battery, name) : text
     }, resumed([assign ? ["reset"] : ["use", name]]))
   }
@@ -166,6 +171,14 @@ Panel {
     var name = editName
     cancelEdit()
     changeConfig(function(config) { return Model.withoutCurve(config, name) }, [["reset"]])
+  }
+
+  function setAverage(seconds) {
+    seconds = Math.max(Model.FASTEST, Math.min(Model.CALMEST, Math.round(seconds)))
+    if (seconds === editAverage) return
+    deleteArmed = false
+    editAverage = seconds
+    editTimed = true
   }
 
   function movePoint(index, temp, speed) {
@@ -282,8 +295,9 @@ Panel {
       onActivateRequested: root.editing ? root.saveEdit() : root.activateCursor()
       onCloseRequested: root.editing ? root.cancelEdit() : root.close()
       onTextKey: function(text) {
-        if (!root.editing || !root.editPoint || (text !== "[" && text !== "]")) return
-        root.movePoint(root.editIndex, root.editPoint.temp + (text === "]" ? 1 : -1), root.editPoint.speed)
+        if (!root.editing || !root.editPoint) return
+        if (text === "-" || text === "+") root.setAverage(root.editAverage + (text === "-" ? 1 : -1))
+        if (text === "[" || text === "]") root.movePoint(root.editIndex, root.editPoint.temp + (text === "]" ? 1 : -1), root.editPoint.speed)
       }
       onTabRequested: function(direction) { root.switchPanel(direction) }
 
@@ -467,6 +481,42 @@ Panel {
           Column {
             visible: root.editing
             width: parent.width
+            spacing: Style.space(4)
+            Item {
+              width: parent.width
+              implicitHeight: reactionTitle.implicitHeight
+              Label { id: reactionTitle; anchors.left: parent.left; text: strings.t("reaction"); font.bold: true }
+              Label { anchors.right: parent.right; text: strings.t("reaction.value").arg(root.whole(root.editAverage)); color: root.dim }
+            }
+            // Calm on the left, so the value runs backwards.
+            PanelSlider {
+              width: parent.width
+              bar: root.bar
+              integer: true
+              minimum: -Model.CALMEST
+              maximum: -Model.FASTEST
+              value: -Math.max(Model.FASTEST, Math.min(Model.CALMEST, root.editAverage))
+              onMoved: function(value) { root.setAverage(-value) }
+            }
+            Item {
+              width: parent.width
+              implicitHeight: calm.implicitHeight
+              Label { id: calm; anchors.left: parent.left; text: strings.t("reaction.calm"); color: root.dim; font.pixelSize: Style.font.caption }
+              Label { anchors.right: parent.right; text: strings.t("reaction.fast"); color: root.dim; font.pixelSize: Style.font.caption }
+            }
+            Label {
+              width: parent.width
+              topPadding: Style.space(4)
+              wrapMode: Text.WordWrap
+              color: root.dim
+              font.pixelSize: Style.font.bodySmall
+              text: strings.t("reaction.hint").arg(root.whole(root.editAverage))
+            }
+          }
+
+          Column {
+            visible: root.editing
+            width: parent.width
             spacing: Style.space(6)
             Label { width: parent.width; wrapMode: Text.WordWrap; color: root.dim; font.pixelSize: Style.font.bodySmall; text: strings.t("edit.hint") }
             Label {
@@ -566,11 +616,12 @@ Panel {
               CursorSurface {
                 id: row
                 required property int index
-                readonly property var entry: root.curves[index] || ({ name: "", points: [] })
+                readonly property var entry: root.curves[index] || ({ name: "", points: [], average: 0 })
                 readonly property bool isCurrent: root.controlled && root.shownName === entry.name
                 readonly property var fullAt: Model.fullSpeedAt(entry.points)
-                readonly property string summary: fullAt === null ? strings.t("curve.gentle")
-                  : strings.t("curve.full").arg(root.whole(fullAt))
+                readonly property string summary: strings.t("curve.timed")
+                  .arg(fullAt === null ? strings.t("curve.gentle") : strings.t("curve.full").arg(root.whole(fullAt)))
+                  .arg(root.whole(entry.average))
 
                 width: parent.width
                 implicitHeight: Style.space(46)

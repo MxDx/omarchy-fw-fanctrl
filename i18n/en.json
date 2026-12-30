@@ -13,8 +13,8 @@
   "curves": "Fan curves",
   "curves.at": "Fan at %1 °C",
   "curve.current": "Current · %1",
-  "curve.full": "Full speed at %1 °C",
-  "curve.gentle": "Never reaches full speed",
+  "curve.full": "100% at %1 °C",
+  "curve.gentle": "Never 100%",
   "curve.isDefault": "%1 · default",
   "offline": "fw-fanctrl is not responding. Check it with:",
   "failed": "The last change failed. Try again.",
@@ -39,5 +39,11 @@
   "power.plugged": "Plugged in",
   "power.battery": "On battery",
   "curve.assigned": "Selected · %1",
-  "hottest": "Hottest sensor"
+  "hottest": "Hottest sensor",
+  "curve.timed": "%1 · %2 s average",
+  "reaction": "Reaction",
+  "reaction.value": "%1 s average",
+  "reaction.calm": "Calm",
+  "reaction.fast": "Fast",
+  "reaction.hint": "The fans speed up on the average of the last %1 s, and slow down as soon as it cools."
 }

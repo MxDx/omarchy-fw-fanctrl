@@ -56,7 +56,7 @@ function parse(text) {
   var data = (raw.configuration && raw.configuration.data) || {}
   var all = data.strategies || {}
   var curves = Object.keys(all).filter(function(n) { return NAME.test(n) }).slice(0, 12)
-    .map(function(n) { return { name: n, points: points(all[n] && all[n].speedCurve) } })
+    .map(function(n) { return { name: n, points: points(all[n] && all[n].speedCurve), average: averageOf(all[n]) } })
   function known(name) { return find(curves, String(name)) ? String(name) : "" }
   return {
     temperature: temp,
@@ -71,6 +71,13 @@ function parse(text) {
   }
 }
 
+// Seconds of temperature a curve averages before speeding the fans up. They slow
+// down at once: fw-fanctrl uses the average or the current reading, whichever
+// is lower.
+function averageOf(strategy) {
+  return Math.round(number(strategy && strategy.movingAverageInterval, 1, 100) || 20)
+}
+
 // ---- Editing. Drafts keep whole numbers, temperatures that rise and speeds
 // that never fall. The last point is always full speed by SAFE °C, so no curve
 // drawn here can leave a hot CPU with slow fans.
@@ -80,6 +87,14 @@ var MAX_POINTS = 12
 var MAX_CONFIG = 3900
 // Curves fw-fanctrl ships. Editing one saves a copy instead.
 var STOCK = ["laziest", "lazy", "medium", "agile", "very-agile", "deaf", "aeolus"]
+
+// Seconds the editor offers, fastest to calmest: the range of the curves
+// fw-fanctrl ships, so a hot laptop never waits longer than theirs would.
+var FASTEST = 2
+var CALMEST = 40
+
+// How often to update the fans, in seconds, paired as fw-fanctrl's curves are.
+function frequencyFor(average) { return average <= 8 ? 2 : average <= 20 ? 3 : 5 }
 
 function clamp(value, low, high) { return Math.max(low, Math.min(high, Math.round(value))) }
 
@@ -150,12 +165,13 @@ function encode(config) {
   return text.length <= MAX_CONFIG ? text : ""
 }
 
-function withCurve(config, source, name, points) {
+// `average` is null to keep the source's own timing.
+function withCurve(config, source, name, points, average) {
   if (!config || !config.strategies || !config.strategies[source]) return ""
   var next = copy(config), from = next.strategies[source]
   next.strategies[name] = {
-    fanSpeedUpdateFrequency: from.fanSpeedUpdateFrequency || 5,
-    movingAverageInterval: from.movingAverageInterval || 20,
+    fanSpeedUpdateFrequency: average ? frequencyFor(average) : from.fanSpeedUpdateFrequency || 5,
+    movingAverageInterval: average ? clamp(average, FASTEST, CALMEST) : from.movingAverageInterval || 20,
     speedCurve: points.map(function(p) { return { temp: p.temp, speed: p.speed } })
   }
   return encode(next)
