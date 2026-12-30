@@ -1,0 +1,7 @@
+#!/bin/bash
+# Runs every test; none of them touch the fans or fw-fanctrl.
+set -e
+cd "$(dirname "$0")/.."
+node tests/model.test.js
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  /usr/lib/qt6/bin/qmltestrunner -import tests/qml/stubs -input tests/qml

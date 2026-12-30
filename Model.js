@@ -1,0 +1,191 @@
+.pragma library
+
+// Curve names end up in labels and in a command's arguments, so only plain
+// names are accepted: no markup, and nothing that could read as an option.
+var NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$/
+
+// The graph's temperature range, °C.
+var LOW = 30
+var HIGH = 100
+
+function number(value, low, high) {
+  var n = Number(value)
+  return value !== null && value !== "" && isFinite(n) ? Math.max(low, Math.min(high, n)) : null
+}
+
+function points(raw) {
+  if (!Array.isArray(raw)) return []
+  var out = []
+  for (var i = 0; i < raw.length && i < 50; i++) {
+    var t = number(raw[i] && raw[i].temp, 0, 120)
+    var s = number(raw[i] && raw[i].speed, 0, 100)
+    if (t !== null && s !== null) out.push({ temp: t, speed: s })
+  }
+  return out.sort(function(a, b) { return a.temp - b.temp })
+}
+
+// Fan % a curve asks for at a temperature, interpolated as fw-fanctrl does.
+function speedAt(curve, temp) {
+  if (!curve || curve.length === 0) return 0
+  if (temp <= curve[0].temp) return curve[0].speed
+  for (var i = 1; i < curve.length; i++) {
+    var a = curve[i - 1], b = curve[i]
+    if (temp <= b.temp) return a.speed + (b.speed - a.speed) * (temp - a.temp) / Math.max(1, b.temp - a.temp)
+  }
+  return curve[curve.length - 1].speed
+}
+
+// Temperature at which a curve first reaches full speed, or null.
+function fullSpeedAt(curve) {
+  for (var i = 0; i < (curve || []).length; i++) if (curve[i].speed >= 100) return curve[i].temp
+  return null
+}
+
+function find(curves, name) {
+  for (var i = 0; i < (curves || []).length; i++) if (curves[i].name === name) return curves[i]
+  return null
+}
+
+// Reads `fw-fanctrl --output-format JSON print all`; null when it is unusable.
+function parse(text) {
+  var raw
+  try { raw = JSON.parse(String(text || "").slice(0, 200000)) } catch (e) { return null }
+  if (!raw || raw.status !== "success") return null
+  var temp = number(raw.temperature, 0, 150)
+  if (temp === null) return null
+  var data = (raw.configuration && raw.configuration.data) || {}
+  var all = data.strategies || {}
+  var curves = Object.keys(all).filter(function(n) { return NAME.test(n) }).slice(0, 12)
+    .map(function(n) { return { name: n, points: points(all[n] && all[n].speedCurve) } })
+  function known(name) { return find(curves, String(name)) ? String(name) : "" }
+  return {
+    temperature: temp,
+    speed: number(raw.speed, 0, 100) || 0,
+    controlled: raw.active === true,
+    isDefault: raw["default"] === true,
+    strategy: known(raw.strategy),
+    defaultStrategy: known(data.defaultStrategy),
+    curves: curves,
+    config: data
+  }
+}
+
+// ---- Editing. Drafts keep whole numbers, temperatures that rise and speeds
+// that never fall. The last point is always full speed by SAFE °C, so no curve
+// drawn here can leave a hot CPU with slow fans.
+var SAFE = 90
+var MAX_POINTS = 12
+// fw-fanctrl reads a command in one 4096-byte piece; leave room for the rest.
+var MAX_CONFIG = 3900
+// Curves fw-fanctrl ships. Editing one saves a copy instead.
+var STOCK = ["laziest", "lazy", "medium", "agile", "very-agile", "deaf", "aeolus"]
+
+function clamp(value, low, high) { return Math.max(low, Math.min(high, Math.round(value))) }
+
+function draft(curve) {
+  var out = [{ temp: 0, speed: clamp(speedAt(curve, LOW), 0, 100) }]
+  for (var i = 0; i < curve.length && out.length < MAX_POINTS - 1; i++) {
+    var p = curve[i], last = out[out.length - 1]
+    var temp = clamp(p.temp, 0, 120)
+    if (temp <= LOW || temp >= SAFE || temp <= last.temp) continue
+    var speed = clamp(p.speed, last.speed, 100)
+    out.push({ temp: temp, speed: speed })
+    if (speed === 100) return out
+  }
+  out.push({ temp: SAFE, speed: 100 })
+  return out
+}
+
+function movePoint(points, index, temp, speed) {
+  if (index < 0 || index >= points.length) return points
+  var out = points.slice(), prev = points[index - 1], next = points[index + 1]
+  out[index] = {
+    temp: !prev ? 0 : clamp(temp, Math.max(LOW, prev.temp) + 1, next ? next.temp - 1 : SAFE),
+    speed: !next ? 100 : clamp(speed, prev ? prev.speed : 0, next.speed)
+  }
+  return out
+}
+
+// Index a new point would take, or -1 when there is no room for it.
+function slotFor(points, temp) {
+  temp = Math.round(temp)
+  if (points.length >= MAX_POINTS || temp <= LOW) return -1
+  for (var i = 1; i < points.length; i++) {
+    if (points[i].temp === temp) return -1
+    if (points[i].temp > temp) return i
+  }
+  return -1
+}
+
+function addPoint(points, temp, speed) {
+  var at = slotFor(points, temp)
+  if (at < 0) return points
+  var out = points.slice()
+  out.splice(at, 0, { temp: Math.round(temp), speed: clamp(speed, points[at - 1].speed, points[at].speed) })
+  return out
+}
+
+// The ends hold the curve together, so only points between them can go.
+function removePoint(points, index) {
+  if (index <= 0 || index >= points.length - 1) return points
+  return points.filter(function(p, i) { return i !== index })
+}
+
+function isStock(name) { return STOCK.indexOf(name) !== -1 }
+
+function saveName(name, config) {
+  if (!isStock(name)) return name
+  var all = (config && config.strategies) || {}
+  var base = name + "-custom", out = base
+  for (var n = 2; all[out]; n++) out = base + "-" + n
+  return out
+}
+
+function copy(config) { return JSON.parse(JSON.stringify(config)) }
+
+// Each returns the config text to send, or "" when the change is not possible.
+function encode(config) {
+  var text = JSON.stringify(config)
+  return text.length <= MAX_CONFIG ? text : ""
+}
+
+function withCurve(config, source, name, points) {
+  if (!config || !config.strategies || !config.strategies[source]) return ""
+  var next = copy(config), from = next.strategies[source]
+  next.strategies[name] = {
+    fanSpeedUpdateFrequency: from.fanSpeedUpdateFrequency || 5,
+    movingAverageInterval: from.movingAverageInterval || 20,
+    speedCurve: points.map(function(p) { return { temp: p.temp, speed: p.speed } })
+  }
+  return encode(next)
+}
+
+function canDelete(config, name) {
+  return !!config && !!config.strategies && !!config.strategies[name] && !isStock(name)
+    && config.defaultStrategy !== name && config.strategyOnDischarging !== name
+}
+
+function withoutCurve(config, name) {
+  if (!canDelete(config, name)) return ""
+  var next = copy(config)
+  delete next.strategies[name]
+  return encode(next)
+}
+
+function withDefault(config, name) {
+  if (!config || !config.strategies || !config.strategies[name]) return ""
+  var next = copy(config)
+  next.defaultStrategy = name
+  return encode(next)
+}
+
+// The config in a "print all" reply, or null.
+function configOf(text) {
+  var info = parse(text)
+  return info && info.config.strategies ? info.config : null
+}
+
+// fw-fanctrl can exit 0 and still report an error in its JSON.
+function succeeded(text) {
+  try { return JSON.parse(text).status === "success" } catch (e) { return false }
+}

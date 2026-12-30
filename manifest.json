@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.mxdx.fw-fanctrl",
+  "name": "Fan Control",
+  "version": "0.3.0",
+  "author": "Maxime",
+  "license": "MIT",
+  "description": "Pick, compare and edit fw-fanctrl fan curves for Framework laptops, with the CPU temperature in the bar",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Fan Control",
+    "description": "Shows the CPU temperature and switches fw-fanctrl fan curves",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

@@ -1,0 +1,61 @@
+// Run with: node tests/model.test.js
+const assert = require("assert"), fs = require("fs"), path = require("path"), vm = require("vm")
+const source = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(".pragma library", "")
+const M = vm.createContext({})
+vm.runInContext(source, M)
+const plain = v => JSON.parse(JSON.stringify(v))
+const same = (a, b) => assert.deepStrictEqual(plain(a), b)
+
+const lazy = [[0, 15], [50, 15], [65, 25], [70, 35], [75, 50], [85, 100]].map(([temp, speed]) => ({ temp, speed }))
+const strategy = c => ({ fanSpeedUpdateFrequency: 5, movingAverageInterval: 30, speedCurve: c })
+const config = () => ({ $schema: "./config.schema.json", defaultStrategy: "lazy", strategyOnDischarging: "", strategies: { lazy: strategy(lazy), medium: strategy(lazy) } })
+const reply = (over, conf) => JSON.stringify({ status: "success", strategy: "lazy", default: true, speed: 20, temperature: 55, active: true, configuration: { data: conf || config() }, ...over })
+
+// Reading
+let info = M.parse(reply())
+assert.equal(info.strategy, "lazy"); assert.equal(info.curves.length, 2)
+for (const bad of ["", "nope", "null", '{"status":"error"}', reply({ temperature: "x" })]) assert.equal(M.parse(bad), null)
+const hostile = config()
+hostile.strategies["<img src=x>"] = strategy(lazy); hostile.strategies["--help"] = strategy(lazy); hostile.strategies.empty = null
+same(M.parse(reply({}, hostile)).curves.map(c => c.name), ["lazy", "medium", "empty"])
+assert.equal(M.parse(reply({ strategy: "<b>x</b>" })).strategy, "")
+assert.equal(M.succeeded('{"status":"error"}'), false); assert.equal(M.succeeded("[Error]"), false); assert.equal(M.succeeded(reply()), true)
+
+// Curves
+assert.equal(M.speedAt(lazy, 80), 75); assert.equal(M.speedAt(lazy, 99), 100); assert.equal(M.speedAt([], 50), 0)
+assert.equal(M.fullSpeedAt(lazy), 85); assert.equal(M.fullSpeedAt([{ temp: 0, speed: 20 }]), null)
+
+// Every draft, however it is dragged about, stays safe.
+const safe = p => {
+  assert.equal(p[0].temp, 0)
+  const last = p[p.length - 1]
+  assert.equal(last.speed, 100); assert.ok(last.temp <= 90)
+  for (let i = 1; i < p.length; i++) { assert.ok(p[i].temp > p[i - 1].temp); assert.ok(p[i].speed >= p[i - 1].speed) }
+  for (const q of p) { assert.ok(Number.isInteger(q.temp) && Number.isInteger(q.speed) && q.speed >= 0 && q.speed <= 100) }
+  assert.ok(p.length <= 12)
+}
+safe(M.draft(lazy)); same(M.draft(lazy), lazy)
+safe(M.draft([])); safe(M.draft([{ temp: 0, speed: 20 }])); safe(M.draft([{ temp: 95, speed: 40 }, { temp: 99, speed: 50 }]))
+safe(M.draft([{ temp: 40, speed: 80 }, { temp: 60, speed: 20 }]))
+let seed = 7; const rand = n => (seed = seed * 48271 % 2147483647) % n
+let points = M.draft(lazy)
+for (let i = 0; i < 5000; i++) {
+  const op = rand(4), t = rand(140) - 20, s = rand(160) - 30, at = rand(14) - 1
+  points = op === 0 ? M.addPoint(points, t, s) : op === 1 ? M.removePoint(points, at) : M.movePoint(points, at, t, s)
+  safe(points)
+}
+same(M.removePoint(lazy, 0), lazy); same(M.removePoint(lazy, 5), lazy); assert.equal(M.removePoint(lazy, 2).length, 5)
+
+// Saving
+assert.equal(M.saveName("medium", config()), "medium-custom"); assert.equal(M.saveName("mine", config()), "mine")
+let next = JSON.parse(M.withCurve(config(), "medium", "medium-custom", M.draft(lazy)))
+same(next.strategies.medium, strategy(lazy)); same(next.strategies["medium-custom"], strategy(lazy))
+assert.equal(M.saveName("medium", next), "medium-custom-2")
+assert.equal(M.withCurve(null, "a", "b", []), ""); assert.equal(M.withCurve(config(), "gone", "b", []), "")
+assert.equal(M.canDelete(next, "medium-custom"), true); assert.equal(M.canDelete(next, "medium"), false)
+const asDefault = JSON.parse(M.withDefault(next, "medium-custom"))
+assert.equal(asDefault.defaultStrategy, "medium-custom"); assert.equal(M.canDelete(asDefault, "medium-custom"), false)
+same(Object.keys(JSON.parse(M.withoutCurve(next, "medium-custom")).strategies), ["lazy", "medium"])
+const full = config(); for (let i = 0; i < 20; i++) full.strategies["c" + i] = strategy(lazy)
+assert.equal(M.withDefault(full, "medium"), "")
+console.log("model tests passed")
