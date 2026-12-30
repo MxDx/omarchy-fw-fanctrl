@@ -45,5 +45,12 @@
   "reaction.value": "%1 s average",
   "reaction.calm": "Calm",
   "reaction.fast": "Fast",
-  "reaction.hint": "The fans speed up on the average of the last %1 s, and slow down as soon as it cools."
+  "reaction.hint": "The fans speed up on the average of the last %1 s, and slow down as soon as it cools.",
+  "history": "History",
+  "history.hide": "Curve",
+  "history.start": "%1 min ago",
+  "history.now": "Now",
+  "history.empty": "Collecting readings…",
+  "history.reading": "%1:%2 ago · %3",
+  "reading.firmware": "%1 °C · built-in"
 }

@@ -25,6 +25,9 @@ Panel {
   property var steps: []
   property bool busy: false
 
+  property var samples: []
+  property bool showHistory: false
+
   // The curve being edited, or "" when none is.
   property string editName: ""
   property var editPoints: []
@@ -217,6 +220,7 @@ Panel {
     onExited: function(code) {
       root.info = code === 0 ? Model.parse(output.text) : null
       root.loaded = true
+      if (root.info) root.samples = Model.record(root.samples, Date.now(), root.info.temperature, root.controlled ? root.info.speed : null)
       if (root.pollAgain) { root.pollAgain = false; Qt.callLater(root.poll) }
     }
   }
@@ -295,6 +299,7 @@ Panel {
       onActivateRequested: root.editing ? root.saveEdit() : root.activateCursor()
       onCloseRequested: root.editing ? root.cancelEdit() : root.close()
       onTextKey: function(text) {
+        if (!root.editing && text === "t") root.showHistory = !root.showHistory
         if (!root.editing || !root.editPoint) return
         if (text === "-" || text === "+") root.setAverage(root.editAverage + (text === "-" ? 1 : -1))
         if (text === "[" || text === "]") root.movePoint(root.editIndex, root.editPoint.temp + (text === "]" ? 1 : -1), root.editPoint.speed)
@@ -355,6 +360,11 @@ Panel {
                 foreground: root.foreground
                 fontFamily: root.fontFamily
                 fontSize: Style.font.caption
+              }
+              Action {
+                visible: root.info !== null && !root.editing
+                text: root.showHistory ? strings.t("history.hide") : strings.t("history")
+                onClicked: root.showHistory = !root.showHistory
               }
               Action {
                 visible: root.controlled && !root.editing && !root.byPower && root.info.strategy !== "" && root.info.strategy !== root.info.defaultStrategy
@@ -447,7 +457,36 @@ Panel {
               }
             }
 
+            HistoryGraph {
+              visible: root.showHistory && !root.editing
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: readings.bottom
+              anchors.bottom: parent.bottom
+              anchors.margins: Style.space(8)
+              samples: visible ? root.samples : []
+              line: root.accent
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.caption
+              lineWidth: Math.max(2, Style.space(2))
+              tempTitle: strings.t("hottest")
+              fanTitle: strings.t("fan")
+              startLabel: strings.t("history.start").arg(root.whole(10))
+              endLabel: strings.t("history.now")
+              emptyLabel: strings.t("history.empty")
+              tempLabel: function(temp) { return strings.t("axis.temp").arg(root.whole(temp)) }
+              speedLabel: function(speed) { return strings.t("axis.speed").arg(root.whole(speed)) }
+              readingLabel: function(ago, temp, speed) {
+                return strings.t("history.reading").arg(root.whole(Math.floor(ago / 60000)))
+                  .arg(Commons.I18n.formatNumber(Math.floor(ago / 1000) % 60).padStart(2, Commons.I18n.formatNumber(0)))
+                  .arg(speed === null ? strings.t("reading.firmware").arg(root.whole(temp))
+                    : strings.t("reading").arg(root.whole(temp)).arg(root.whole(speed)))
+              }
+            }
+
             CurveGraph {
+              visible: root.editing || !root.showHistory
               anchors.left: parent.left
               anchors.right: parent.right
               anchors.top: readings.bottom

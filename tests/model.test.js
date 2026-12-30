@@ -78,6 +78,15 @@ same([null, {}, { movingAverageInterval: "" }, { movingAverageInterval: 5 }, { m
 const timed = a => { const s = JSON.parse(M.withCurve(config(), "lazy", "mine", lazy, a)).strategies.mine; return [s.movingAverageInterval, s.fanSpeedUpdateFrequency] }
 same([null, 5, 15, 40, 90].map(timed), [[30, 5], [5, 2], [15, 3], [40, 5], [40, 5]])
 
+// History
+let past = []
+for (let s = 0; s <= 900; s += 10) past = M.record(past, 1e12 + s * 1000, 50 + s % 7, 20)
+assert.equal(past.length, 61); assert.equal(past[60].time - past[0].time, M.HISTORY)
+assert.equal(M.historyRuns(past, "temp").length, 1); assert.equal(M.sampleAt(past, past[7].time + 4000), past[7])
+const slept = M.record(past, past[60].time + 60000, 40, null)
+assert.equal(M.historyRuns(slept, "temp").length, 2); assert.equal(M.historyRuns(slept, "speed").length, 1)
+assert.equal(M.record(past, 5, 40, 1).length, 1); assert.equal(M.sampleAt([], 5), null); assert.equal(M.sampleAt(past, 5), null)
+
 // Sensors
 assert.equal(M.sensorPath("/sys/class/hwmon/hwmon6/temp1_input\n"), "/sys/class/hwmon/hwmon6/temp1_input")
 for (const bad of ["", "/etc/passwd", "/sys/class/hwmon/hwmon6/../x/temp1_input"]) assert.equal(M.sensorPath(bad), "")

@@ -14,6 +14,8 @@ kernel's `cros_ec` fan driver, which fails to load on some Framework laptops.
   95 °C. That is the one fw-fanctrl follows; the panel shows the CPU beside it.
 - The current curve with a live marker. Hover the graph to read the fan speed at
   any temperature, or hover another curve to compare it.
+- **History**: the temperature and fan speed over the last ten minutes, to see
+  whether a curve keeps the laptop cool or has the fans going up and down.
 - **Switch with power**: one curve when plugged in, another on battery.
 - Click a curve to use it, or **Make default** to keep it after a restart.
 - **Edit curve**: drag points, double-click to add one, right-click to remove one.
@@ -55,6 +57,7 @@ fw-fanctrl and the curves you saved stay as they are.
 | --- | --- | --- |
 | Up / Down | Move between curves | Change the fan speed |
 | Left / Right | Plugged in / On battery | Choose a point |
+| `t` | Curve / History | |
 | `[` / `]` | | Lower or raise the temperature |
 | `-` / `+` | | React more calmly or faster |
 | Enter | Use the curve | Save |

@@ -244,3 +244,36 @@ function millidegrees(text) {
   var n = parseInt(text, 10)
   return n > 0 && n < 150000 ? n / 1000 : NaN
 }
+
+// ---- History: the last ten minutes of readings, kept in memory only.
+var HISTORY = 10 * 60 * 1000
+// A longer silence than this, such as sleep, is left blank rather than joined.
+var GAP = 45 * 1000
+
+// `speed` is null while the built-in control runs the fans: it is not known.
+function record(samples, time, temp, speed) {
+  var last = samples[samples.length - 1]
+  // The clock went back, so the old times mean nothing.
+  if (last && time < last.time) samples = []
+  return samples.filter(function(s) { return time - s.time <= HISTORY }).slice(-600)
+    .concat([{ time: time, temp: temp, speed: speed }])
+}
+
+function historyRuns(samples, field) {
+  var runs = [], run = null, last = 0
+  for (var i = 0; i < samples.length; i++) {
+    var s = samples[i]
+    if (s[field] === null) { run = null; continue }
+    if (!run || s.time - last > GAP) { run = []; runs.push(run) }
+    run.push(s)
+    last = s.time
+  }
+  return runs
+}
+
+function sampleAt(samples, time) {
+  var best = null
+  for (var i = 0; i < samples.length; i++)
+    if (!best || Math.abs(samples[i].time - time) < Math.abs(best.time - time)) best = samples[i]
+  return best && Math.abs(best.time - time) <= GAP ? best : null
+}
