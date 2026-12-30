@@ -37,17 +37,19 @@ Panel {
   property var samples: []
   property bool showHistory: false
 
-  // The curve being edited, or "" when none is.
+  property bool editing: false
+  // The curve being edited, or "" for a new one.
   property string editName: ""
+  // The name to save it as.
+  property string editTarget: ""
   property var editPoints: []
   property int editIndex: 0
   // Seconds averaged; editTimed once the slider has changed it.
   property int editAverage: 20
   property bool editTimed: false
   property bool deleteArmed: false
-  readonly property bool editing: editName !== ""
   readonly property var editPoint: editing ? editPoints[editIndex] || editPoints[0] : null
-  readonly property string editTarget: editing && info ? Model.saveName(editName, info.config) : ""
+  readonly property string editProblem: editing && info ? Model.nameProblem(editTarget, editName, info.config) : ""
   // Keyboard/hover row: 0 is the management switch, 1 the power switch, 2 the boost
   // switch, then one per curve.
   readonly property int firstCurve: 3
@@ -172,20 +174,52 @@ Panel {
 
   function startEdit() {
     if (!shownCurve || busy) return
-    editPoints = Model.draft(shownCurve.points)
-    editIndex = Math.max(0, editPoints.length - 2)
-    editAverage = shownCurve.average
-    editTimed = false
-    deleteArmed = false
-    failure = ""
-    cursorIndex = -1
-    editName = shownCurve.name
+    beginEdit(shownCurve.name, Model.saveName(shownCurve.name, info.config), Model.draft(shownCurve.points), shownCurve.average)
   }
 
-  function cancelEdit() { editName = ""; editPoints = []; editIndex = 0; deleteArmed = false }
+  function beginEdit(from, target, points, average) {
+    editName = from
+    editTarget = target
+    nameField.text = target
+    editPoints = points
+    editIndex = Math.max(0, points.length - 2)
+    editAverage = average
+    editTimed = from === ""
+    deleteArmed = false
+    copied.stop()
+    failure = ""
+    cursorIndex = -1
+    editing = true
+  }
+
+  function cancelEdit() {
+    editing = false
+    editName = ""
+    editTarget = ""
+    editPoints = []
+    editIndex = 0
+    deleteArmed = false
+    if (nameField.activeFocus) keyCatcher.forceActiveFocus()
+  }
+
+  function copyCurve() {
+    if (!editing || editProblem !== "") return
+    Quickshell.execDetached(["wl-copy", "--", Model.shareText(editTarget, editPoints, editAverage)])
+    copied.restart()
+  }
+
+  function pasteCurve() { if (info && !editing && !busy) clipboard.running = true }
+
+  // Opens the pasted curve in the editor; nothing changes until it is saved.
+  function openShared(text) {
+    var shared = Model.parseShared(text)
+    if (!info || editing) return
+    if (!shared) { failure = "paste.failed"; return }
+    beginEdit("", Model.freeName(shared.name, info.config), shared.points, shared.average)
+  }
 
   function saveEdit() {
-    if (!editing || busy) return
+    if (!editing || busy || editProblem !== "") return
     var source = editName, name = editTarget, points = editPoints
     var assign = byPower, battery = showBattery, average = editTimed ? editAverage : null
     cancelEdit()
@@ -264,6 +298,15 @@ Panel {
     onFileChanged: reload()
   }
 
+  Timer { id: copied; interval: 2000 }
+
+  Process {
+    id: clipboard
+    command: ["timeout", "2", "wl-paste", "--no-newline", "--type", "text"]
+    stdout: StdioCollector { id: pasted }
+    onExited: root.openShared(pasted.text)
+  }
+
   Process {
     id: writer
     stdout: StdioCollector { id: reply }
@@ -326,6 +369,7 @@ Panel {
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
+      blocked: nameField.activeFocus
       onMoveRequested: function(dx, dy) {
         if (root.editing) {
           // Left/right walk the points, up/down change the fan speed.
@@ -338,6 +382,7 @@ Panel {
       onActivateRequested: root.editing ? root.saveEdit() : root.activateCursor()
       onCloseRequested: root.editing ? root.cancelEdit() : root.close()
       onTextKey: function(text) {
+        if (!root.editing && text === "p") root.pasteCurve()
         if (!root.editing && text === "t") root.showHistory = !root.showHistory
         if (!root.editing || !root.editPoint) return
         if (text === "-" || text === "+") root.setAverage(root.editAverage + (text === "-" ? 1 : -1))
@@ -377,7 +422,7 @@ Panel {
               anchors.rightMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(1)
-              Label { width: parent.width; text: root.editing ? strings.t("editing").arg(root.editName) : strings.t("title"); font.pixelSize: Style.font.title; font.bold: true }
+              Label { width: parent.width; text: root.editing ? root.editName === "" ? strings.t("editing.new") : strings.t("editing").arg(root.editName) : strings.t("title"); font.pixelSize: Style.font.title; font.bold: true }
               Label {
                 width: parent.width
                 text: "fw-fanctrl"
@@ -422,7 +467,7 @@ Panel {
                 onClicked: root.deleteEdit()
               }
               Action { visible: root.editing; text: strings.t("cancel"); onClicked: root.cancelEdit() }
-              Action { visible: root.editing; text: strings.t("save"); selected: true; onClicked: root.saveEdit() }
+              Action { visible: root.editing; text: strings.t("save"); selected: true; enabled: !root.busy && root.editProblem === ""; onClicked: root.saveEdit() }
             }
           }
 
@@ -597,13 +642,60 @@ Panel {
             width: parent.width
             spacing: Style.space(6)
             Label { width: parent.width; wrapMode: Text.WordWrap; color: root.dim; font.pixelSize: Style.font.bodySmall; text: strings.t("edit.hint") }
+            Item {
+              width: parent.width
+              implicitHeight: nameField.implicitHeight + Style.space(6)
+              Label {
+                id: nameLabel
+                anchors.left: parent.left
+                anchors.verticalCenter: nameField.verticalCenter
+                text: strings.t("name")
+                font.bold: true
+              }
+              TextField {
+                id: nameField
+                anchors.left: nameLabel.right
+                anchors.leftMargin: Style.space(12)
+                anchors.right: copyButton.left
+                anchors.rightMargin: Style.space(8)
+                anchors.bottom: parent.bottom
+                maximumLength: 40
+                foreground: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                onTextEdited: { root.deleteArmed = false; root.editTarget = Model.cleanName(text) }
+                onAccepted: root.saveEdit()
+                // Leaves the field first; the panel's own keys work again after that.
+                Keys.onPressed: function(event) {
+                  if (event.key !== Qt.Key_Escape && event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab) return
+                  keyCatcher.forceActiveFocus()
+                  event.accepted = true
+                }
+              }
+              Button {
+                id: copyButton
+                anchors.right: parent.right
+                anchors.verticalCenter: nameField.verticalCenter
+                bordered: true
+                enabled: root.editProblem === ""
+                text: copied.running ? strings.t("copied") : strings.t("copy")
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                fontSize: Style.font.caption
+                onClicked: root.copyCurve()
+              }
+            }
             Label {
-              visible: root.editTarget !== root.editName
+              readonly property string note: root.editProblem !== "" ? strings.t(root.editProblem)
+                : root.editName === "" ? strings.t("edit.pasted")
+                : Model.isStock(root.editName) ? strings.t("edit.savesAs").arg(root.editTarget)
+                : root.editTarget !== root.editName ? strings.t("edit.renames").arg(root.editName).arg(root.editTarget) : ""
+              visible: note !== ""
               width: parent.width
               wrapMode: Text.WordWrap
-              color: root.dim
+              color: root.editProblem !== "" ? root.urgent : root.dim
               font.pixelSize: Style.font.bodySmall
-              text: strings.t("edit.savesAs").arg(root.editTarget)
+              text: note
             }
           }
 
@@ -778,6 +870,22 @@ Panel {
                   color: row.isCurrent ? root.accent : root.dim
                   font.bold: row.isCurrent
                 }
+              }
+            }
+            Item {
+              width: parent.width
+              implicitHeight: pasteButton.implicitHeight + Style.space(8)
+              Button {
+                id: pasteButton
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                bordered: true
+                enabled: !root.busy
+                text: strings.t("paste")
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                fontSize: Style.font.caption
+                onClicked: root.pasteCurve()
               }
             }
           }

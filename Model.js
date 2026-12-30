@@ -59,7 +59,7 @@ function parse(text) {
   if (temp === null) return null
   var data = (raw.configuration && raw.configuration.data) || {}
   var all = data.strategies || {}
-  var curves = Object.keys(all).filter(function(n) { return NAME.test(n) && n !== BOOST }).slice(0, 12)
+  var curves = Object.keys(all).filter(function(n) { return NAME.test(n) && n !== BOOST }).slice(0, 40)
     .map(function(n) { return { name: n, points: points(all[n] && all[n].speedCurve), average: averageOf(all[n]) } })
   function known(name) { return find(curves, String(name)) ? String(name) : "" }
   return {
@@ -154,12 +154,26 @@ function removePoint(points, index) {
 
 function isStock(name) { return STOCK.indexOf(name) !== -1 }
 
-function saveName(name, config) {
-  if (!isStock(name)) return name
-  var all = (config && config.strategies) || {}
-  var base = name + "-custom", out = base
-  for (var n = 2; all[out]; n++) out = base + "-" + n
+// What fw-fanctrl accepts as a name, which is stricter than what is displayed.
+var SAVE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/
+
+function cleanName(text) { return String(text || "").trim().replace(/\s+/g, "-") }
+
+function freeName(base, config) {
+  var all = (config && config.strategies) || {}, out = base
+  for (var n = 2; all[out] || isStock(out); n++) out = base + "-" + n
   return out
+}
+
+// The name the editor starts with: your own curves keep theirs.
+function saveName(name, config) { return isStock(name) ? freeName(name + "-custom", config) : name }
+
+// Why a curve that came from `from` ("" for a new one) cannot be saved as
+// `name`: a string key, or "" when it can.
+function nameProblem(name, from, config) {
+  if (!SAVE_NAME.test(name)) return "name.invalid"
+  if (isStock(name) || name === BOOST) return "name.taken"
+  return name !== from && config && config.strategies && config.strategies[name] ? "name.taken" : ""
 }
 
 function copy(config) { return JSON.parse(JSON.stringify(config)) }
@@ -170,10 +184,17 @@ function encode(config) {
   return text.length <= MAX_CONFIG ? text : ""
 }
 
-// `average` is null to keep the source's own timing.
+// `source` is "" for a new curve. Saving one of your own under another name
+// renames it. `average` is null to keep the source's own timing.
 function withCurve(config, source, name, points, average) {
-  if (!config || !config.strategies || !config.strategies[source]) return ""
-  var next = copy(config), from = next.strategies[source]
+  if (!config || !config.strategies || (source !== "" && !config.strategies[source])) return ""
+  if (nameProblem(name, source, config) !== "") return ""
+  var next = copy(config), from = next.strategies[source] || {}
+  if (source !== "" && source !== name && !isStock(source)) {
+    delete next.strategies[source]
+    if (next.defaultStrategy === source) next.defaultStrategy = name
+    if (next.strategyOnDischarging === source) next.strategyOnDischarging = name
+  }
   next.strategies[name] = {
     fanSpeedUpdateFrequency: average ? frequencyFor(average) : from.fanSpeedUpdateFrequency || 5,
     movingAverageInterval: average ? clamp(average, FASTEST, CALMEST) : from.movingAverageInterval || 20,
@@ -309,4 +330,32 @@ function underBoost(info, boost, onBattery) {
   info.isDefault = back === ""
   info.strategy = back || (onBattery && info.batteryStrategy) || info.defaultStrategy
   return info
+}
+
+// ---- Sharing. The text is a piece of fw-fanctrl's own config, so it is also
+// of use to someone without this plugin.
+function shareText(name, points, average) {
+  var out = {}
+  out[name] = {
+    fanSpeedUpdateFrequency: frequencyFor(average),
+    movingAverageInterval: average,
+    speedCurve: points.map(function(p) { return { temp: p.temp, speed: p.speed } })
+  }
+  return JSON.stringify(out)
+}
+
+// A pasted curve as an editor draft, or null. It gets the same limits as a
+// curve drawn by hand, and is not used until it is saved.
+function parseShared(text) {
+  var raw
+  try { raw = JSON.parse(String(text || "").slice(0, 8000)) } catch (e) { return null }
+  if (!raw || typeof raw !== "object") return null
+  var name = Object.keys(raw).filter(function(n) { return raw[n] && Array.isArray(raw[n].speedCurve) })[0]
+  var curve = name === undefined ? [] : points(raw[name].speedCurve)
+  if (curve.length === 0) return null
+  return {
+    name: SAVE_NAME.test(name) && name !== BOOST ? name : "shared",
+    points: draft(curve),
+    average: clamp(averageOf(raw[name]), FASTEST, CALMEST)
+  }
 }

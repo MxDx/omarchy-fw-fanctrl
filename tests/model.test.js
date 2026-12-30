@@ -99,6 +99,26 @@ same(M.readBoost('{"until":5,"back":"lazy"}'), { until: 5, back: "lazy" }); same
 for (const bad of ["", "null", "{}", '{"until":"5"}']) assert.equal(M.readBoost(bad), null)
 same([null, { until: 1000 }, { until: 2000 }, { until: 9e9 }].map(b => M.boostOver(b, 1000)), [true, true, false, true])
 
+// Names
+same(["  my quiet  curve ", "", null].map(M.cleanName), ["my-quiet-curve", "", ""])
+same([["mine", ""], ["", ""], ["-x", ""], ["a.b", ""], ["<b>", ""], ["medium", "medium"], [M.BOOST, ""], ["medium-custom", "medium"], ["medium-custom", "medium-custom"]]
+  .map(([n, from]) => M.nameProblem(n, from, next)), ["", "name.invalid", "name.invalid", "name.invalid", "name.invalid", "name.taken", "name.taken", "name.taken", ""])
+assert.equal(M.withCurve(config(), "lazy", "medium", lazy), "")
+const own = JSON.parse(M.withPower(next, "medium-custom", "medium-custom"))
+const renamed = JSON.parse(M.withCurve(own, "medium-custom", "quiet", lazy, null))
+same([Object.keys(renamed.strategies), renamed.defaultStrategy, renamed.strategyOnDischarging], [["lazy", "medium", "quiet"], "quiet", "quiet"])
+
+const many = config(); for (let i = 0; i < 15; i++) many.strategies["c" + i] = strategy(lazy)
+assert.equal(M.parse(reply({}, many)).curves.length, 17)
+
+// Sharing
+const text = M.shareText("quiet", lazy, 30)
+same(JSON.parse(text), { quiet: strategy(lazy) }); same(M.parseShared(text), { name: "quiet", points: lazy, average: 30 })
+same(Object.keys(JSON.parse(M.withCurve(config(), "", "quiet", M.parseShared(text).points, 30)).strategies), ["lazy", "medium", "quiet"])
+for (const bad of ["", "hello", "null", "[]", "{}", '{"a":{"speedCurve":[]}}', '{"a":{"speedCurve":[{"temp":"x"}]}}', "[[1,2]]"]) assert.equal(M.parseShared(bad), null)
+const wild = M.parseShared('{"<img src=x>":{"movingAverageInterval":999,"speedCurve":[{"temp":20,"speed":0},{"temp":95,"speed":10}]}}')
+assert.equal(wild.name, "shared"); assert.equal(wild.average, 40); safe(wild.points)
+
 // Sensors
 assert.equal(M.sensorPath("/sys/class/hwmon/hwmon6/temp1_input\n"), "/sys/class/hwmon/hwmon6/temp1_input")
 for (const bad of ["", "/etc/passwd", "/sys/class/hwmon/hwmon6/../x/temp1_input"]) assert.equal(M.sensorPath(bad), "")
