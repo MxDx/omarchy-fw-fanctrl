@@ -236,9 +236,11 @@ function withPower(config, plugged, battery) {
   return encode(next)
 }
 
+// Changes the default of one power source and leaves the other alone.
 function withSource(config, onBattery, name) {
-  if (!config || !config.strategyOnDischarging) return ""
-  return onBattery ? withPower(config, config.defaultStrategy, name) : withPower(config, name, config.strategyOnDischarging)
+  var battery = config ? config.strategyOnDischarging : ""
+  if (onBattery) return battery ? withPower(config, config.defaultStrategy, name) : ""
+  return battery ? withPower(config, name, battery) : withDefault(config, name)
 }
 
 // The config in a "print all" reply, or null.
@@ -385,4 +387,29 @@ function claim(key, now) {
   if (claims[key] !== undefined && now >= claims[key] && now - claims[key] < ALERT_GAP) return false
   claims[key] = now
   return true
+}
+
+// ---- Modes: what the fans can follow now. Automatic is fw-fanctrl choosing
+// among its defaults, and a picked curve holds until another mode is chosen.
+function modes(info) {
+  if (!info) return []
+  return [{ kind: "auto", name: "" }]
+    .concat(info.curves.map(function(c) { return { kind: "curve", name: c.name } }))
+    .concat([{ kind: "builtin", name: "" }])
+}
+
+function isCurrent(mode, info) {
+  if (!info || !info.controlled) return !!info && mode.kind === "builtin"
+  return info.isDefault ? mode.kind === "auto" : mode.kind === "curve" && mode.name === info.strategy
+}
+
+// Whether a curve starts running once it is saved. A new one does, and so does
+// one picked by hand, which a rename would otherwise drop. One that Automatic
+// uses, or that is not in use, is only saved.
+function usedOnceSaved(info, from) {
+  return from === "" || isStock(from) || (!info.isDefault && info.strategy === from)
+}
+
+function peak(samples) {
+  return samples.reduce(function(top, s) { return Math.max(top, s.temp) }, 0)
 }

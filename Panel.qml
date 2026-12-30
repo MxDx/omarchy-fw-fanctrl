@@ -40,7 +40,12 @@ Panel {
   property var offlineWatch: null
 
   property var samples: []
-  property bool showHistory: false
+
+  // The panel opens as a short list of modes; expanded, it has pages.
+  property bool expanded: false
+  property string page: "curves"
+  readonly property var pages: ["curves", "defaults", "history"]
+  readonly property bool editorShown: editing && expanded && page === "curves"
 
   property bool editing: false
   // The curve being edited, or "" for a new one.
@@ -55,27 +60,34 @@ Panel {
   property bool deleteArmed: false
   readonly property var editPoint: editing ? editPoints[editIndex] || editPoints[0] : null
   readonly property string editProblem: editing && info ? Model.nameProblem(editTarget, editName, info.config) : ""
-  // Keyboard/hover row: 0 is the management switch, 1 the power switch, 2 the boost
-  // switch, then one per curve.
-  readonly property int firstCurve: 3
+  // Set while the name field has the keyboard.
+  property bool typing: false
+  readonly property bool copied: copiedTimer.running
+  // Keyboard/hover row. In the list of modes: one per mode, then the boost
+  // switch. On the defaults page: the power switch, one per curve, then alerts.
   property int cursorIndex: -1
+  // The column the cursor is in on the defaults page.
+  property bool batteryColumn: false
 
   readonly property var curves: info ? info.curves : []
   readonly property bool controlled: info !== null && info.controlled
   readonly property bool hot: info !== null && info.temperature >= Model.HOT
-  readonly property var cursorCurve: cursorIndex >= firstCurve ? curves[cursorIndex - firstCurve] || null : null
-
-  // Switching with power uses fw-fanctrl's own battery rule, so it goes on
-  // working without the bar. The rule only applies while no curve is forced.
-  readonly property bool byPower: info !== null && info.isDefault && info.batteryStrategy !== ""
+  readonly property var modes: Model.modes(info)
   readonly property bool onBattery: UPower.onBattery
-  // Which power source the list is choosing for.
-  property bool showBattery: false
-  // The curve on the graph: the running one, or the one the chosen source uses.
-  readonly property string shownName: !info ? "" : !byPower ? info.strategy
-    : showBattery ? info.batteryStrategy : info.defaultStrategy
-  readonly property var shownCurve: Model.find(curves, shownName)
-  readonly property bool shownRuns: controlled && !boosting && info.strategy === shownName
+  // Whether the battery has a default of its own. fw-fanctrl does the switching,
+  // so it goes on working without the bar.
+  readonly property bool separate: info !== null && info.batteryStrategy !== ""
+  readonly property var runningCurve: info ? Model.find(curves, info.strategy) : null
+  readonly property var automaticCurve: !info ? null
+    : Model.find(curves, separate && onBattery ? info.batteryStrategy : info.defaultStrategy)
+  readonly property string defaultsSummary: !info ? ""
+    : separate ? tr("mode.auto.power").arg(info.defaultStrategy).arg(info.batteryStrategy) : tr("mode.auto.one").arg(info.defaultStrategy)
+  // The curve under the cursor in the list, drawn over the running one.
+  readonly property var previewCurve: {
+    var mode = page === "curves" || !expanded ? modes[cursorIndex] : null
+    var curve = !mode ? null : mode.kind === "auto" ? automaticCurve : Model.find(curves, mode.name)
+    return curve && runningCurve && curve.name !== runningCurve.name ? curve : null
+  }
   // The processor's own sensor. fw-fanctrl follows the hottest one in the
   // laptop, which can be another part. NaN when it cannot be read.
   property real cpuTemperature: NaN
@@ -91,6 +103,22 @@ Panel {
     : controlled && boosting && boost ? strings.t("tooltip.boost").arg(degrees).arg(boostEnd)
     : controlled ? strings.t("tooltip").arg(degrees).arg(whole(info.speed)).arg(info.strategy)
     : strings.t("tooltip.firmware").arg(degrees)
+
+  function tr(key) { return strings.t(key) }
+  function tempLabel(temp) { return tr("axis.temp").arg(whole(temp)) }
+  function speedLabel(speed) { return tr("axis.speed").arg(whole(speed)) }
+  function readingLabel(temp, speed) { return tr("reading").arg(whole(temp)).arg(whole(speed)) }
+  function historyLabel(ago, temp, speed) {
+    var seconds = Commons.I18n.formatNumber(Math.floor(ago / 1000) % 60).padStart(2, Commons.I18n.formatNumber(0))
+    return tr("history.reading").arg(whole(Math.floor(ago / 60000))).arg(seconds)
+      .arg(speed === null ? tr("reading.firmware").arg(whole(temp)) : readingLabel(temp, speed))
+  }
+  function summary(curve) {
+    if (!curve) return ""
+    var full = Model.fullSpeedAt(curve.points)
+    return tr("curve.timed").arg(full === null ? tr("curve.gentle") : tr("curve.full").arg(whole(full))).arg(whole(curve.average))
+  }
+  function focusKeys() { keyCatcher.forceActiveFocus() }
 
   function whole(value) { return Commons.I18n.formatNumber(Math.round(value)) }
 
@@ -138,24 +166,36 @@ Panel {
   // While the built-in control runs, a curve has no effect until fw-fanctrl resumes.
   function resumed(list) { return controlled ? list : [["resume"]].concat(list) }
 
-  function selectCurve(name) {
+  function chooseMode(mode) {
     if (!info || editing) return
-    if (!byPower) { run(resumed([["use", name]])); return }
-    var battery = showBattery
-    changeConfig(function(config) { return Model.withSource(config, battery, name) }, resumed([["reset"]]))
+    if (mode.kind === "auto") run(resumed([["reset"]]))
+    else if (mode.kind === "curve") run(resumed([["use", mode.name]]))
+    else if (controlled) run([["pause"]])
   }
 
-  // Starts with the running curve for both sources; turning it off keeps it.
-  function togglePower() {
-    if (!info || editing || info.strategy === "") return
-    var name = info.strategy, on = !byPower
-    showBattery = onBattery
+  // The defaults leave the current mode as it is: only Automatic follows them.
+  function setDefault(battery, name) {
+    changeConfig(function(config) { return Model.withSource(config, battery, name) }, [])
+  }
+
+  // Starts with the same curve for both; turning it off keeps the plugged in one.
+  function toggleSeparate() {
+    if (!info) return
+    var on = !separate
     changeConfig(function(config) {
+      var name = config.defaultStrategy
       return on ? Model.withPower(config, name, name) : Model.withDefault(config, name)
-    }, [["reset"]])
+    }, [])
   }
 
-  function toggleManaged() { if (info && !editing) run([[controlled ? "pause" : "resume"]]) }
+  function toggleAlerts() {
+    var entry = { id: moduleName }
+    for (var key in settings) if (key !== "id") entry[key] = settings[key]
+    entry.alerts = !alerts
+    settings = entry
+    if (hostWidget && "settings" in hostWidget) hostWidget.settings = entry
+    if (bar && bar.shell && typeof bar.shell.updateEntryInline === "function") bar.shell.updateEntryInline(moduleName, entry)
+  }
 
   function toggleBoost() {
     if (!info || editing || busy || !controlled) return
@@ -189,29 +229,25 @@ Panel {
       Quickshell.execDetached(["omarchy-notification-send", "-g", "󰈐", "-u", urgency, title, body])
   }
 
-  function makeDefault() {
-    if (!info || info.strategy === "") return
-    var name = info.strategy
-    changeConfig(function(config) { return Model.withDefault(config, name) }, [["reset"]])
-  }
-
-  function startEdit() {
-    if (!shownCurve || busy) return
-    beginEdit(shownCurve.name, Model.saveName(shownCurve.name, info.config), Model.draft(shownCurve.points), shownCurve.average)
+  function startEdit(name) {
+    var curve = Model.find(curves, name)
+    if (!curve || busy || editing) return
+    beginEdit(name, Model.saveName(name, info.config), Model.draft(curve.points), curve.average)
   }
 
   function beginEdit(from, target, points, average) {
     editName = from
     editTarget = target
-    nameField.text = target
     editPoints = points
     editIndex = Math.max(0, points.length - 2)
     editAverage = average
     editTimed = from === ""
     deleteArmed = false
-    copied.stop()
+    copiedTimer.stop()
     failure = ""
     cursorIndex = -1
+    expanded = true
+    page = "curves"
     editing = true
   }
 
@@ -222,13 +258,13 @@ Panel {
     editPoints = []
     editIndex = 0
     deleteArmed = false
-    if (nameField.activeFocus) keyCatcher.forceActiveFocus()
+    if (typing) focusKeys()
   }
 
   function copyCurve() {
     if (!editing || editProblem !== "") return
     Quickshell.execDetached(["wl-copy", "--", Model.shareText(editTarget, editPoints, editAverage)])
-    copied.restart()
+    copiedTimer.restart()
   }
 
   function pasteCurve() { if (info && !editing && !busy) clipboard.running = true }
@@ -244,19 +280,19 @@ Panel {
   function saveEdit() {
     if (!editing || busy || editProblem !== "") return
     var source = editName, name = editTarget, points = editPoints
-    var assign = byPower, battery = showBattery, average = editTimed ? editAverage : null
+    var average = editTimed ? editAverage : null
+    var use = Model.usedOnceSaved(info, source)
     cancelEdit()
     changeConfig(function(config) {
-      var text = Model.withCurve(config, source, name, points, average)
-      return text && assign ? Model.withSource(JSON.parse(text), battery, name) : text
-    }, resumed([assign ? ["reset"] : ["use", name]]))
+      return Model.withCurve(config, source, name, points, average)
+    }, use ? resumed([["use", name]]) : [])
   }
 
   function deleteEdit() {
     if (!deleteArmed) { deleteArmed = true; return }
     var name = editName
     cancelEdit()
-    changeConfig(function(config) { return Model.withoutCurve(config, name) }, [["reset"]])
+    changeConfig(function(config) { return Model.withoutCurve(config, name) }, [])
   }
 
   function setAverage(seconds) {
@@ -282,17 +318,51 @@ Panel {
     editIndex = Math.min(editIndex, editPoints.length - 1)
   }
 
-  function activateCursor() {
-    if (cursorIndex === 0) toggleManaged()
-    else if (cursorIndex === 1) togglePower()
-    else if (cursorIndex === 2) toggleBoost()
-    else if (cursorCurve) selectCurve(cursorCurve.name)
+  readonly property int rowCount: expanded && page === "history" ? 0
+    : expanded && page === "defaults" ? curves.length + 2 : modes.length + 1
+
+  function moveCursor(dx, dy) {
+    if (editorShown) {
+      // Left/right walk the points, up/down change the fan speed.
+      if (dx !== 0) editIndex = Math.max(0, Math.min(editPoints.length - 1, editIndex + dx))
+      else if (editPoint) movePoint(editIndex, editPoint.temp, editPoint.speed - dy)
+    } else if (dx !== 0) {
+      if (expanded && page === "defaults" && separate) batteryColumn = dx > 0
+    } else if (info && rowCount > 0) cursorIndex = Math.max(0, Math.min(rowCount - 1, cursorIndex + dy))
   }
 
+  function activateCursor() {
+    if (editorShown) { saveEdit(); return }
+    if (cursorIndex < 0 || cursorIndex >= rowCount) return
+    if (expanded && page === "defaults") {
+      if (cursorIndex === 0) toggleSeparate()
+      else if (cursorIndex === rowCount - 1) toggleAlerts()
+      else setDefault(batteryColumn && separate, curves[cursorIndex - 1].name)
+    } else if (cursorIndex === modes.length) toggleBoost()
+    else chooseMode(modes[cursorIndex])
+  }
+
+  function typed(text) {
+    if (editorShown) {
+      if (!editPoint) return
+      if (text === "-" || text === "+") setAverage(editAverage + (text === "-" ? 1 : -1))
+      if (text === "[" || text === "]") movePoint(editIndex, editPoint.temp + (text === "]" ? 1 : -1), editPoint.speed)
+      return
+    }
+    if (text === "p") pasteCurve()
+    if (text === "e" && !editing) expanded = !expanded
+    if (expanded && pages[Number(text) - 1]) page = pages[Number(text) - 1]
+  }
+
+  onPageChanged: cursorIndex = -1
+  onExpandedChanged: cursorIndex = -1
   onOpenedChanged: {
-    cursorIndex = -1
     cancelEdit()
-    if (opened) { failure = ""; showBattery = onBattery; poll() }
+    expanded = false
+    page = "curves"
+    batteryColumn = false
+    cursorIndex = -1
+    if (opened) { failure = ""; poll() }
   }
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -322,7 +392,7 @@ Panel {
     onFileChanged: reload()
   }
 
-  Timer { id: copied; interval: 2000 }
+  Timer { id: copiedTimer; interval: 2000 }
 
   Process {
     id: clipboard
@@ -362,24 +432,6 @@ Panel {
     onTriggered: { root.poll(); if (cpuFile.path != "") cpuFile.reload() }
   }
 
-  component Label: Text {
-    textFormat: Text.PlainText
-    horizontalAlignment: Text.AlignLeft
-    color: root.foreground
-    font.family: root.fontFamily
-    font.pixelSize: Style.font.body
-    elide: Text.ElideRight
-  }
-
-  component Reading: Column {
-    property alias label: caption.text
-    property alias value: figure.text
-    property alias tint: figure.color
-    spacing: Style.space(2)
-    Label { id: caption; color: root.dim; font.pixelSize: Style.font.caption }
-    Label { id: figure; font.pixelSize: Style.font.title; font.bold: true }
-  }
-
   KeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
@@ -387,31 +439,17 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(430))
+    contentWidth: panel.fittedContentWidth(Style.space(root.expanded ? 900 : 430))
     contentHeight: panel.fittedContentHeight(content.implicitHeight)
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      blocked: nameField.activeFocus
-      onMoveRequested: function(dx, dy) {
-        if (root.editing) {
-          // Left/right walk the points, up/down change the fan speed.
-          if (dx !== 0) root.editIndex = Math.max(0, Math.min(root.editPoints.length - 1, root.editIndex + dx))
-          else if (root.editPoint) root.movePoint(root.editIndex, root.editPoint.temp, root.editPoint.speed - dy)
-        } else if (dx !== 0 && root.byPower) root.showBattery = dx > 0
-        else if (dy !== 0 && root.info)
-          root.cursorIndex = Math.max(0, Math.min(root.curves.length + root.firstCurve - 1, root.cursorIndex + dy))
-      }
-      onActivateRequested: root.editing ? root.saveEdit() : root.activateCursor()
-      onCloseRequested: root.editing ? root.cancelEdit() : root.close()
-      onTextKey: function(text) {
-        if (!root.editing && text === "p") root.pasteCurve()
-        if (!root.editing && text === "t") root.showHistory = !root.showHistory
-        if (!root.editing || !root.editPoint) return
-        if (text === "-" || text === "+") root.setAverage(root.editAverage + (text === "-" ? 1 : -1))
-        if (text === "[" || text === "]") root.movePoint(root.editIndex, root.editPoint.temp + (text === "]" ? 1 : -1), root.editPoint.speed)
-      }
+      blocked: root.typing
+      onMoveRequested: function(dx, dy) { root.moveCursor(dx, dy) }
+      onActivateRequested: root.activateCursor()
+      onCloseRequested: root.editorShown ? root.cancelEdit() : root.close()
+      onTextKey: function(text) { root.typed(text) }
       onTabRequested: function(direction) { root.switchPanel(direction) }
 
       Flickable {
@@ -427,11 +465,12 @@ Panel {
           spacing: Style.space(14)
 
           Item {
+            visible: !root.expanded
             width: parent.width
-            implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroActions.implicitHeight)
-
-            Label {
+            implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, expandButton.implicitHeight)
+            FanLabel {
               id: heroIcon
+              host: root
               anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
               text: root.controlled ? "󰈐" : "󰠝"
@@ -442,12 +481,13 @@ Panel {
               id: heroLabels
               anchors.left: heroIcon.right
               anchors.leftMargin: Style.space(14)
-              anchors.right: heroActions.left
+              anchors.right: expandButton.left
               anchors.rightMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(1)
-              Label { width: parent.width; text: root.editing ? root.editName === "" ? strings.t("editing.new") : strings.t("editing").arg(root.editName) : strings.t("title"); font.pixelSize: Style.font.title; font.bold: true }
-              Label {
+              FanLabel { host: root; width: parent.width; text: root.tr("title"); font.pixelSize: Style.font.title; font.bold: true }
+              FanLabel {
+                host: root
                 width: parent.width
                 text: "fw-fanctrl"
                 color: root.dim
@@ -457,462 +497,146 @@ Panel {
                 font.letterSpacing: 1.2
               }
             }
-            Row {
-              id: heroActions
+            FanButton {
+              id: expandButton
+              host: root
+              visible: root.info !== null
+              enabled: true
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(6)
-              component Action: Button {
-                bordered: true
-                enabled: !root.busy
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-                fontSize: Style.font.caption
-              }
-              Action {
-                visible: root.info !== null && !root.editing
-                text: root.showHistory ? strings.t("history.hide") : strings.t("history")
-                onClicked: root.showHistory = !root.showHistory
-              }
-              Action {
-                visible: root.controlled && !root.editing && !root.byPower && root.info.strategy !== "" && root.info.strategy !== root.info.defaultStrategy
-                text: strings.t("makeDefault")
-                onClicked: root.makeDefault()
-              }
-              Action {
-                visible: root.shownCurve !== null && !root.editing
-                text: strings.t("edit")
-                onClicked: root.startEdit()
-              }
-              Action {
-                visible: root.editing && root.info !== null && Model.canDelete(root.info.config, root.editName)
-                text: root.deleteArmed ? strings.t("delete.confirm") : strings.t("delete")
-                foreground: root.deleteArmed ? root.urgent : root.foreground
-                onClicked: root.deleteEdit()
-              }
-              Action { visible: root.editing; text: strings.t("cancel"); onClicked: root.cancelEdit() }
-              Action { visible: root.editing; text: strings.t("save"); selected: true; enabled: !root.busy && root.editProblem === ""; onClicked: root.saveEdit() }
+              text: root.tr("expand")
+              iconText: "󰊓"
+              onClicked: root.expanded = true
             }
           }
 
-          Label {
+          Item {
+            visible: root.expanded
+            width: parent.width
+            implicitHeight: Style.space(30)
+            Row {
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(2)
+              Repeater {
+                model: root.pages
+                Button {
+                  required property string modelData
+                  required property int index
+                  text: root.whole(index + 1) + "  " + root.tr("page." + modelData)
+                  selected: root.page === modelData
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.body
+                  horizontalPadding: Style.space(7)
+                  verticalPadding: Style.space(3)
+                  onClicked: root.page = modelData
+                }
+              }
+            }
+            FanButton {
+              host: root
+              // Compact has no editor, so finish or cancel the edit first.
+              enabled: !root.editing
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              text: root.tr("compact")
+              onClicked: root.expanded = false
+            }
+          }
+
+          PanelSeparator { foreground: root.foreground }
+
+          FanLabel {
+            host: root
             visible: root.failure !== ""
             width: parent.width
-            text: root.failure !== "" ? strings.t(root.failure) : ""
+            text: root.failure !== "" ? root.tr(root.failure) : ""
             color: root.urgent
             font.pixelSize: Style.font.bodySmall
             wrapMode: Text.WordWrap
           }
 
-          PanelSeparator { foreground: root.foreground }
-
           Column {
             visible: root.loaded && root.info === null
             width: parent.width
             spacing: Style.space(6)
-            Label { width: parent.width; wrapMode: Text.WordWrap; text: strings.t("offline") }
-            Label { width: parent.width; color: root.dim; text: "systemctl status fw-fanctrl" }
-          }
-
-          BorderSurface {
-            visible: root.info !== null
-            width: parent.width
-            implicitHeight: Style.space(root.editing ? 380 : 220)
-            height: implicitHeight
-            color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.035)
-            borderSpec: Border.none()
-            radius: Style.cornerRadius
-
-            // The same quiet dot lattice hyprmoncfg draws behind its displays.
-            Canvas {
-              anchors.fill: parent
-              anchors.margins: Style.space(6)
-              property color dotColor: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.13)
-              onDotColorChanged: requestPaint()
-              onWidthChanged: requestPaint()
-              onHeightChanged: requestPaint()
-              onPaint: {
-                var ctx = getContext("2d")
-                ctx.reset()
-                ctx.fillStyle = dotColor
-                var step = Style.space(18)
-                var r = Math.max(1, Style.spaceReal(1.1))
-                for (var y = step / 2; y < height; y += step)
-                  for (var x = step / 2; x < width; x += step)
-                    ctx.fillRect(Math.round(x), Math.round(y), r, r)
-              }
-            }
-
-            Row {
-              id: readings
-              anchors.left: parent.left
-              anchors.top: parent.top
-              anchors.margins: Style.space(14)
-              spacing: Style.space(28)
-              Reading {
-                label: root.editing ? strings.t("edit.temp") : strings.t("hottest")
-                value: (root.editPoint ? root.whole(root.editPoint.temp) : root.degrees) + " °C"
-                tint: root.hot && !root.editing ? root.urgent : root.foreground
-              }
-              Reading {
-                visible: !root.editing && !isNaN(root.cpuTemperature)
-                label: strings.t("cpu")
-                value: visible ? root.whole(root.cpuTemperature) + " °C" : ""
-              }
-              Reading {
-                label: root.editing ? strings.t("edit.speed") : strings.t("fan")
-                value: root.editPoint ? root.whole(root.editPoint.speed) + "%" : root.controlled ? root.whole(root.info.speed) + "%" : strings.t("firmware")
-              }
-            }
-
-            HistoryGraph {
-              visible: root.showHistory && !root.editing
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.top: readings.bottom
-              anchors.bottom: parent.bottom
-              anchors.margins: Style.space(8)
-              samples: visible ? root.samples : []
-              line: root.accent
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-              fontSize: Style.font.caption
-              lineWidth: Math.max(2, Style.space(2))
-              tempTitle: strings.t("hottest")
-              fanTitle: strings.t("fan")
-              startLabel: strings.t("history.start").arg(root.whole(10))
-              endLabel: strings.t("history.now")
-              emptyLabel: strings.t("history.empty")
-              tempLabel: function(temp) { return strings.t("axis.temp").arg(root.whole(temp)) }
-              speedLabel: function(speed) { return strings.t("axis.speed").arg(root.whole(speed)) }
-              readingLabel: function(ago, temp, speed) {
-                return strings.t("history.reading").arg(root.whole(Math.floor(ago / 60000)))
-                  .arg(Commons.I18n.formatNumber(Math.floor(ago / 1000) % 60).padStart(2, Commons.I18n.formatNumber(0)))
-                  .arg(speed === null ? strings.t("reading.firmware").arg(root.whole(temp))
-                    : strings.t("reading").arg(root.whole(temp)).arg(root.whole(speed)))
-              }
-            }
-
-            CurveGraph {
-              visible: root.editing || !root.showHistory
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.top: readings.bottom
-              anchors.bottom: parent.bottom
-              anchors.margins: Style.space(8)
-              inset: Style.space(8)
-              filled: true
-              axis: true
-              fontFamily: root.fontFamily
-              fontSize: Style.font.caption
-              tempLabel: function(temp) { return strings.t("axis.temp").arg(root.whole(temp)) }
-              speedLabel: function(speed) { return strings.t("axis.speed").arg(root.whole(speed)) }
-              readingLabel: function(temp, speed) { return strings.t("reading").arg(root.whole(temp)).arg(root.whole(speed)) }
-              lineWidth: Math.max(2, Style.space(2))
-              opacity: root.controlled || root.editing ? 1 : 0.4
-              line: root.accent
-              foreground: root.foreground
-              editing: root.editing
-              selected: root.editIndex
-              onPicked: function(index) { root.editIndex = index }
-              onMoved: function(index, temp, speed) { root.movePoint(index, temp, speed) }
-              onAdded: function(temp, speed) { root.addPoint(temp, speed) }
-              onRemoved: function(index) { root.removePoint(index) }
-              curve: root.editing ? root.editPoints : root.shownCurve ? root.shownCurve.points : []
-              preview: root.cursorCurve && root.cursorCurve.name !== root.shownName ? root.cursorCurve.points : []
-              temperature: root.shownRuns && !root.editing ? root.info.temperature : -1
-              speed: root.info ? root.info.speed : 0
-            }
+            FanLabel { host: root; width: parent.width; wrapMode: Text.WordWrap; text: root.tr("offline") }
+            FanLabel { host: root; width: parent.width; color: root.dim; text: "systemctl status fw-fanctrl" }
           }
 
           Column {
-            visible: root.editing
+            visible: !root.expanded && root.info !== null
             width: parent.width
-            spacing: Style.space(4)
-            Item {
-              width: parent.width
-              implicitHeight: reactionTitle.implicitHeight
-              Label { id: reactionTitle; anchors.left: parent.left; text: strings.t("reaction"); font.bold: true }
-              Label { anchors.right: parent.right; text: strings.t("reaction.value").arg(root.whole(root.editAverage)); color: root.dim }
-            }
-            // Calm on the left, so the value runs backwards.
-            PanelSlider {
-              width: parent.width
-              bar: root.bar
-              integer: true
-              minimum: -Model.CALMEST
-              maximum: -Model.FASTEST
-              value: -Math.max(Model.FASTEST, Math.min(Model.CALMEST, root.editAverage))
-              onMoved: function(value) { root.setAverage(-value) }
-            }
-            Item {
-              width: parent.width
-              implicitHeight: calm.implicitHeight
-              Label { id: calm; anchors.left: parent.left; text: strings.t("reaction.calm"); color: root.dim; font.pixelSize: Style.font.caption }
-              Label { anchors.right: parent.right; text: strings.t("reaction.fast"); color: root.dim; font.pixelSize: Style.font.caption }
-            }
-            Label {
-              width: parent.width
-              topPadding: Style.space(4)
-              wrapMode: Text.WordWrap
-              color: root.dim
-              font.pixelSize: Style.font.bodySmall
-              text: strings.t("reaction.hint").arg(root.whole(root.editAverage))
-            }
+            spacing: Style.space(14)
+            CurveStage { host: root; width: parent.width; implicitHeight: Style.space(200) }
+            ModeList { host: root; width: parent.width }
+            BoostToggle { host: root; width: parent.width }
           }
 
-          Column {
-            visible: root.editing
+          Row {
+            id: curvesPage
+            visible: root.expanded && root.page === "curves" && root.info !== null
             width: parent.width
-            spacing: Style.space(6)
-            Label { width: parent.width; wrapMode: Text.WordWrap; color: root.dim; font.pixelSize: Style.font.bodySmall; text: strings.t("edit.hint") }
-            Item {
-              width: parent.width
-              implicitHeight: nameField.implicitHeight + Style.space(6)
-              Label {
-                id: nameLabel
-                anchors.left: parent.left
-                anchors.verticalCenter: nameField.verticalCenter
-                text: strings.t("name")
-                font.bold: true
-              }
-              TextField {
-                id: nameField
-                anchors.left: nameLabel.right
-                anchors.leftMargin: Style.space(12)
-                anchors.right: copyButton.left
-                anchors.rightMargin: Style.space(8)
-                anchors.bottom: parent.bottom
-                maximumLength: 40
-                foreground: root.foreground
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                onTextEdited: { root.deleteArmed = false; root.editTarget = Model.cleanName(text) }
-                onAccepted: root.saveEdit()
-                // Leaves the field first; the panel's own keys work again after that.
-                Keys.onPressed: function(event) {
-                  if (event.key !== Qt.Key_Escape && event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab) return
-                  keyCatcher.forceActiveFocus()
-                  event.accepted = true
-                }
-              }
-              Button {
-                id: copyButton
-                anchors.right: parent.right
-                anchors.verticalCenter: nameField.verticalCenter
-                bordered: true
-                enabled: root.editProblem === ""
-                text: copied.running ? strings.t("copied") : strings.t("copy")
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-                fontSize: Style.font.caption
-                onClicked: root.copyCurve()
-              }
+            spacing: Style.space(20)
+            Column {
+              id: modeColumn
+              width: Style.space(390)
+              spacing: Style.space(14)
+              ModeList { host: root; width: parent.width; editable: true; enabled: !root.editing; opacity: enabled ? 1 : 0.4 }
+              BoostToggle { host: root; width: parent.width }
             }
-            Label {
-              readonly property string note: root.editProblem !== "" ? strings.t(root.editProblem)
-                : root.editName === "" ? strings.t("edit.pasted")
-                : Model.isStock(root.editName) ? strings.t("edit.savesAs").arg(root.editTarget)
-                : root.editTarget !== root.editName ? strings.t("edit.renames").arg(root.editName).arg(root.editTarget) : ""
-              visible: note !== ""
-              width: parent.width
-              wrapMode: Text.WordWrap
-              color: root.editProblem !== "" ? root.urgent : root.dim
-              font.pixelSize: Style.font.bodySmall
-              text: note
-            }
-          }
-
-          PanelSeparator { visible: root.info !== null && !root.editing; foreground: root.foreground }
-
-          Column {
-            visible: root.info !== null && !root.editing
-            width: parent.width
-            spacing: Style.space(6)
-            PanelSectionHeader { text: strings.t("management"); font.capitalization: Font.AllUppercase; foreground: root.foreground; fontFamily: root.fontFamily }
-            Toggle {
-              width: parent.width
-              label: strings.t("managed")
-              description: root.controlled ? strings.t("managed.on") : strings.t("managed.off")
-              checked: root.controlled
-              hasCursor: root.cursorIndex === 0
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-              onHovered: function(isHovered) { root.cursorIndex = isHovered ? 0 : -1 }
-              onClicked: root.toggleManaged()
-            }
-            Toggle {
-              width: parent.width
-              enabled: root.controlled
-              opacity: enabled ? 1 : 0.5
-              label: strings.t("power")
-              description: root.byPower
-                ? strings.t("power.on").arg(root.info.defaultStrategy).arg(root.info.batteryStrategy)
-                : strings.t("power.off")
-              checked: root.byPower
-              hasCursor: root.cursorIndex === 1
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-              onHovered: function(isHovered) { root.cursorIndex = isHovered ? 1 : -1 }
-              onClicked: root.togglePower()
-            }
-            Toggle {
-              width: parent.width
-              enabled: root.controlled
-              opacity: enabled ? 1 : 0.5
-              label: strings.t("boost")
-              description: root.boostEnd !== "" ? strings.t("boost.on").arg(root.boostEnd).arg(root.info.strategy)
-                : strings.t("boost.off").arg(root.whole(Model.BOOST_TIME / 60000))
-              checked: root.boosting
-              hasCursor: root.cursorIndex === 2
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-              onHovered: function(isHovered) { root.cursorIndex = isHovered ? 2 : -1 }
-              onClicked: root.toggleBoost()
-            }
-          }
-
-          PanelSeparator { visible: root.info !== null && !root.editing; foreground: root.foreground }
-
-          Column {
-            visible: root.info !== null && !root.editing
-            width: parent.width
-            spacing: Style.space(2)
-
-            Item {
-              width: parent.width
-              implicitHeight: curvesHeader.implicitHeight + Style.space(4)
-              PanelSectionHeader {
-                id: curvesHeader
-                anchors.left: parent.left
-                text: strings.t("curves")
-                font.capitalization: Font.AllUppercase
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-              }
-              Label {
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(12)
-                text: strings.t("curves.at").arg(root.degrees)
-                color: root.dim
-                font.pixelSize: Style.font.caption
-              }
-            }
-
-            Item {
-              visible: root.byPower
-              width: parent.width
-              implicitHeight: sources.implicitHeight + Style.space(8)
-              ButtonGroup {
-                id: sources
-                options: [
-                  { value: "plugged", label: strings.t("power.plugged") },
-                  { value: "battery", label: strings.t("power.battery") }
-                ]
-                value: root.showBattery ? "battery" : "plugged"
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-                fontSize: Style.font.caption
-                onChanged: function(value) { root.showBattery = value === "battery" }
-              }
-            }
-
-            // Rows are kept by count, so a refresh does not rebuild them under the pointer.
-            Repeater {
-              model: root.curves.length
-
-              CursorSurface {
-                id: row
-                required property int index
-                readonly property var entry: root.curves[index] || ({ name: "", points: [], average: 0 })
-                readonly property bool isCurrent: root.controlled && root.shownName === entry.name
-                readonly property var fullAt: Model.fullSpeedAt(entry.points)
-                readonly property string summary: strings.t("curve.timed")
-                  .arg(fullAt === null ? strings.t("curve.gentle") : strings.t("curve.full").arg(root.whole(fullAt)))
-                  .arg(root.whole(entry.average))
-
+            Column {
+              width: parent.width - modeColumn.width - parent.spacing
+              spacing: Style.space(12)
+              Item {
+                id: stageHeader
                 width: parent.width
-                implicitHeight: Style.space(46)
-                height: implicitHeight
-                foreground: root.foreground
-                current: isCurrent
-                hasCursor: root.cursorIndex === index + root.firstCurve
-
-                MouseArea {
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onEntered: root.cursorIndex = row.index + root.firstCurve
-                  onExited: if (root.cursorIndex === row.index + root.firstCurve) root.cursorIndex = -1
-                  onClicked: root.selectCurve(row.entry.name)
-                }
-
-                Rectangle {
-                  id: thumb
+                implicitHeight: Math.max(stageTitle.implicitHeight, stageActions.implicitHeight)
+                FanLabel {
+                  id: stageTitle
+                  host: root
                   anchors.left: parent.left
-                  anchors.leftMargin: Style.space(6)
+                  anchors.right: stageActions.left
+                  anchors.rightMargin: Style.space(10)
                   anchors.verticalCenter: parent.verticalCenter
-                  width: Style.space(56)
-                  height: Style.space(34)
-                  radius: Math.min(Style.cornerRadius, Style.space(4))
-                  color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.05)
-                  CurveGraph {
-                    anchors.fill: parent
-                    curve: row.entry.points
-                    line: row.isCurrent ? root.accent : root.dim
-                    foreground: root.foreground
-                  }
+                  font.pixelSize: Style.font.title
+                  font.bold: true
+                  text: !root.editing ? (root.controlled && root.runningCurve ? root.runningCurve.name : root.tr("mode.builtin"))
+                    : root.editName === "" ? root.tr("editing.new") : root.tr("editing").arg(root.editName)
                 }
-
-                Column {
-                  anchors.left: thumb.right
-                  anchors.leftMargin: Style.space(12)
-                  anchors.right: percent.left
-                  anchors.rightMargin: Style.space(8)
-                  anchors.verticalCenter: parent.verticalCenter
-                  spacing: Style.space(2)
-                  Label {
-                    width: parent.width
-                    text: !root.byPower && row.entry.name === root.info?.defaultStrategy ? strings.t("curve.isDefault").arg(row.entry.name) : row.entry.name
-                    font.bold: true
-                  }
-                  Label {
-                    width: parent.width
-                    text: !row.isCurrent ? row.summary
-                      : strings.t(root.shownRuns ? "curve.current" : "curve.assigned").arg(row.summary)
-                    color: root.dim
-                    font.pixelSize: Style.font.caption
-                  }
-                }
-
-                Label {
-                  id: percent
+                Row {
+                  id: stageActions
                   anchors.right: parent.right
-                  anchors.rightMargin: Style.space(12)
                   anchors.verticalCenter: parent.verticalCenter
-                  text: root.info ? root.whole(Model.speedAt(row.entry.points, root.info.temperature)) + "%" : ""
-                  color: row.isCurrent ? root.accent : root.dim
-                  font.bold: row.isCurrent
+                  spacing: Style.space(6)
+                  FanButton { host: root; visible: !root.editing; text: root.tr("paste"); onClicked: root.pasteCurve() }
+                  FanButton { host: root; visible: !root.editing && root.runningCurve !== null; text: root.tr("edit"); onClicked: root.startEdit(root.runningCurve.name) }
+                  FanButton {
+                    host: root
+                    visible: root.editing && root.info !== null && Model.canDelete(root.info.config, root.editName)
+                    text: root.tr(root.deleteArmed ? "delete.confirm" : "delete")
+                    foreground: root.deleteArmed ? root.urgent : root.foreground
+                    onClicked: root.deleteEdit()
+                  }
+                  FanButton { host: root; visible: root.editing; text: root.tr("cancel"); onClicked: root.cancelEdit() }
+                  FanButton { host: root; visible: root.editing; text: root.tr("save"); selected: true; enabled: !root.busy && root.editProblem === ""; onClicked: root.saveEdit() }
                 }
               }
-            }
-            Item {
-              width: parent.width
-              implicitHeight: pasteButton.implicitHeight + Style.space(8)
-              Button {
-                id: pasteButton
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                bordered: true
-                enabled: !root.busy
-                text: strings.t("paste")
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-                fontSize: Style.font.caption
-                onClicked: root.pasteCurve()
+              CurveStage {
+                host: root
+                editing: root.editing
+                width: parent.width
+                // Ends level with the list beside it, unless that is too short to draw in.
+                implicitHeight: Math.max(Style.space(280), modeColumn.implicitHeight - stageHeader.implicitHeight - parent.spacing
+                  - (root.editing ? editor.implicitHeight + parent.spacing : 0))
               }
+              CurveEditor { id: editor; host: root; visible: root.editing; width: parent.width }
             }
           }
+
+          DefaultsPage { host: root; visible: root.expanded && root.page === "defaults" && root.info !== null; width: parent.width }
+          HistoryPage { host: root; visible: root.expanded && root.page === "history" && root.info !== null; width: parent.width }
         }
       }
     }

@@ -129,6 +129,14 @@ same(fires([...every(0, 100, 99), [110, 60], ...every(120, 400, 99)]), [60, 180]
 same(fires([[0, 99], [3600, 99], [3610, 99]]), [])
 same([M.claim("a", 1000), M.claim("a", 2000), M.claim("b", 2000), M.claim("a", 1000 + M.ALERT_GAP)], [true, false, true, true])
 
+// Modes
+assert.equal(JSON.parse(M.withSource(config(), false, "medium")).defaultStrategy, "medium")
+const now = (over) => M.modes(M.parse(reply(over))).filter(m => M.isCurrent(m, M.parse(reply(over)))).map(m => m.kind + m.name)
+same(M.modes(null), []); same(M.modes(M.parse(reply())).map(m => m.kind), ["auto", "curve", "curve", "builtin"])
+same([{}, { default: false }, { default: false, strategy: "medium" }, { active: false }, { active: false, default: false }].map(now), [["auto"], ["curvelazy"], ["curvemedium"], ["builtin"], ["builtin"]])
+same([["", true], ["lazy", true], ["mine", true], ["mine", false], ["other", false]].map(([from, isDefault]) => M.usedOnceSaved({ isDefault, strategy: "mine" }, from)), [true, true, false, true, false])
+assert.equal(M.peak(past), Math.max(...past.map(s => s.temp)))
+
 // Sensors
 assert.equal(M.sensorPath("/sys/class/hwmon/hwmon6/temp1_input\n"), "/sys/class/hwmon/hwmon6/temp1_input")
 for (const bad of ["", "/etc/passwd", "/sys/class/hwmon/hwmon6/../x/temp1_input"]) assert.equal(M.sensorPath(bad), "")

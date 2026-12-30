@@ -3,30 +3,36 @@
 Pick, compare and edit [fw-fanctrl](https://github.com/TamtamHero/fw-fanctrl)
 fan curves on Framework laptops, with the temperature that drives them in the bar.
 
-![The panel, and the curve editor](preview.png)
+![The panel, and its expanded view](preview.png)
 
 It works through fw-fanctrl and `framework_tool`, so it does not need the
 kernel's `cros_ec` fan driver, which fails to load on some Framework laptops.
 
 ## Features
 
-- The hottest sensor's temperature in the bar, in the theme's urgent color from
-  95 °C. That is the one fw-fanctrl follows; the panel shows the CPU beside it.
-- The current curve with a live marker. Hover the graph to read the fan speed at
-  any temperature, or hover another curve to compare it.
-- **History**: the temperature and fan speed over the last ten minutes, to see
-  whether a curve keeps the laptop cool or has the fans going up and down.
-- **Switch with power**: one curve when plugged in, another on battery.
-- **Full speed** for ten minutes, before a long build for example, then back to
-  what was running.
-- Click a curve to use it, or **Make default** to keep it after a restart.
-- **Edit curve**: drag points, double-click to add one, right-click to remove one.
+The bar shows the hottest sensor's temperature, in the theme's urgent color from
+95 °C. That is the one fw-fanctrl follows; the panel shows the CPU beside it.
+
+The panel opens as one short list of what the fans can do now:
+
+- **Automatic** follows your defaults, plugged in or on battery.
+- Any curve, which then holds until you choose another mode or restart.
+- **Built-in control** hands the fans back to the laptop.
+- **Full speed** for ten minutes, before a long build for example, then back.
+
+**Expand** opens three pages:
+
+- **Curves**: the same list beside a large graph. Hover the graph to read the fan
+  speed at any temperature, or a curve to compare it. Edit a curve by dragging
+  points, double-clicking to add one and right-clicking to remove one.
   **Reaction** sets how long a rise in temperature takes to speed the fans up.
-- Name your curves, **Copy** one as text to share it, and **Paste a curve** someone
-  sent you. A pasted curve opens in the editor first.
-- A notification when the CPU stays at 95 °C or more for a minute, or when
-  fw-fanctrl stops responding.
-- A switch between fw-fanctrl and the laptop's built-in fan control.
+  Name your curves, **Copy** one as text to share it, and **Paste a curve**
+  someone sent you: it opens in the editor first.
+- **Defaults**: the curve Automatic uses, and another for battery if you like.
+  Also turns off the notifications sent when the CPU stays at 95 °C or more for
+  a minute, or when fw-fanctrl stops responding.
+- **History**: temperature and fan speed over the last ten minutes, to see
+  whether a curve keeps the laptop cool or has the fans going up and down.
 
 Editing one of fw-fanctrl's own curves saves a copy, such as `medium-custom`.
 Curves drawn or pasted here never slow down as the laptop gets hotter, and always reach full
@@ -59,31 +65,23 @@ fw-fanctrl and the curves you saved stay as they are.
 
 ## Keys
 
-| Key | List | Editor |
+| Key | Panel | Editor |
 | --- | --- | --- |
-| Up / Down | Move between curves | Change the fan speed |
-| Left / Right | Plugged in / On battery | Choose a point |
-| `t` | Curve / History | |
+| Up / Down | Move through the list | Change the fan speed |
+| Left / Right | Plugged in / On battery, in Defaults | Choose a point |
+| Enter | Choose | Save |
+| Esc | Close | Cancel |
+| `e` | Expand / Compact | |
+| `1` `2` `3` | Curves / Defaults / History | |
 | `p` | Paste a curve | |
 | `[` / `]` | | Lower or raise the temperature |
 | `-` / `+` | | React more calmly or faster |
-| Enter | Use the curve | Save |
-| Esc | Close | Cancel |
-
-## Settings
-
-Turn the notifications off with:
-
-```bash
-omarchy bar set io.github.mxdx.fw-fanctrl alerts false --json
-```
 
 ## What it changes
 
 The plugin runs as your user and uses no network. It runs the `fw-fanctrl`
 command, reads the CPU temperature from `/sys/class/hwmon`, and uses the
-clipboard when you press **Copy** or **Paste a curve**. Saving or deleting a curve, making one the default, and switching with
-power ask the fw-fanctrl service to update its own config,
+clipboard when you press **Copy** or **Paste a curve**. Saving or deleting a curve, and changing a default, ask the fw-fanctrl service to update its own config,
 `/etc/fw-fanctrl/config.json`, after reloading it so that edits made by hand
 are kept.
 
@@ -92,7 +90,7 @@ that config, which the panel does not list. The end time is kept in
 `~/.local/state/omarchy/fw-fanctrl-boost.json`. The panel ends the boost, so if
 the shell is not running the fans stay at full speed until it is.
 
-Switching with power uses fw-fanctrl's own `strategyOnDischarging` setting, so it
+A default for battery uses fw-fanctrl's own `strategyOnDischarging` setting, so it
 keeps working when the shell is not running.
 
 fw-fanctrl accepts at most 4 KB of config at a time, which leaves room for
