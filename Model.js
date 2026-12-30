@@ -359,3 +359,30 @@ function parseShared(text) {
     average: clamp(averageOf(raw[name]), FASTEST, CALMEST)
   }
 }
+
+// ---- Alerts: a condition has to hold for a minute, and is reported once until
+// it has cleared.
+var ALERT_AFTER = 60 * 1000
+var ALERT_GAP = 15 * 60 * 1000
+var HOT = 95
+var COOL = 85
+
+function watch(before, now, bad, clear) {
+  var next = { since: before ? before.since : 0, last: now, sent: before ? before.sent : false, fire: false }
+  // Time asleep does not count as time spent hot.
+  if (before && (now < before.last || now - before.last > GAP)) next.since = 0
+  if (!bad) next.since = 0
+  else if (next.since === 0) next.since = now
+  if (clear) next.sent = false
+  if (bad && !next.sent && now - next.since >= ALERT_AFTER) next.fire = next.sent = true
+  return next
+}
+
+// There is a panel per screen, all sharing this file: only the first to ask
+// gets to send, and not again until the gap has passed.
+var claims = {}
+function claim(key, now) {
+  if (claims[key] !== undefined && now >= claims[key] && now - claims[key] < ALERT_GAP) return false
+  claims[key] = now
+  return true
+}

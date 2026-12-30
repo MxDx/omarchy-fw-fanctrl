@@ -34,6 +34,11 @@ Panel {
   readonly property string boostEnd: boosting && boost
     ? new Date(boost.until).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat) : ""
 
+  // On unless turned off in the widget's settings.
+  readonly property bool alerts: setting("alerts", true) !== false
+  property var hotWatch: null
+  property var offlineWatch: null
+
   property var samples: []
   property bool showHistory: false
 
@@ -57,7 +62,7 @@ Panel {
 
   readonly property var curves: info ? info.curves : []
   readonly property bool controlled: info !== null && info.controlled
-  readonly property bool hot: info !== null && info.temperature >= 95
+  readonly property bool hot: info !== null && info.temperature >= Model.HOT
   readonly property var cursorCurve: cursorIndex >= firstCurve ? curves[cursorIndex - firstCurve] || null : null
 
   // Switching with power uses fw-fanctrl's own battery rule, so it goes on
@@ -164,6 +169,24 @@ Panel {
   function endBoost() {
     var back = boost && Model.find(curves, boost.back) ? boost.back : ""
     run([back ? ["use", back] : ["reset"]])
+  }
+
+  function checkAlerts() {
+    var now = Date.now(), answered = info !== null
+    if (answered) {
+      var temp = isNaN(cpuTemperature) ? info.temperature : cpuTemperature
+      hotWatch = Model.watch(hotWatch, now, temp >= Model.HOT, temp < Model.COOL)
+      if (hotWatch.fire) alert("hot", "normal", strings.t("alert.hot").arg(whole(temp)), strings.t("alert.hot.body"))
+    }
+    // Only once it has worked: without fw-fanctrl installed there is no news.
+    if (!answered && !offlineWatch) return
+    offlineWatch = Model.watch(offlineWatch, now, !answered, answered)
+    if (offlineWatch.fire) alert("offline", "critical", strings.t("alert.offline"), strings.t("alert.offline.body"))
+  }
+
+  function alert(key, urgency, title, body) {
+    if (alerts && Model.claim(key, Date.now()))
+      Quickshell.execDetached(["omarchy-notification-send", "-g", "󰈐", "-u", urgency, title, body])
   }
 
   function makeDefault() {
@@ -282,6 +305,7 @@ Panel {
       root.info = Model.underBoost(code === 0 ? Model.parse(output.text) : null, root.boost, root.onBattery)
       root.loaded = true
       if (root.info) root.samples = Model.record(root.samples, Date.now(), root.info.temperature, root.controlled ? root.info.speed : null)
+      root.checkAlerts()
       if (root.boosting && root.boostLoaded && Model.boostOver(root.boost, Date.now())) root.endBoost()
       if (root.pollAgain) { root.pollAgain = false; Qt.callLater(root.poll) }
     }

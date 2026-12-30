@@ -24,6 +24,8 @@ kernel's `cros_ec` fan driver, which fails to load on some Framework laptops.
   **Reaction** sets how long a rise in temperature takes to speed the fans up.
 - Name your curves, **Copy** one as text to share it, and **Paste a curve** someone
   sent you. A pasted curve opens in the editor first.
+- A notification when the CPU stays at 95 °C or more for a minute, or when
+  fw-fanctrl stops responding.
 - A switch between fw-fanctrl and the laptop's built-in fan control.
 
 Editing one of fw-fanctrl's own curves saves a copy, such as `medium-custom`.
@@ -67,6 +69,14 @@ fw-fanctrl and the curves you saved stay as they are.
 | `-` / `+` | | React more calmly or faster |
 | Enter | Use the curve | Save |
 | Esc | Close | Cancel |
+
+## Settings
+
+Turn the notifications off with:
+
+```bash
+omarchy bar set io.github.mxdx.fw-fanctrl alerts false --json
+```
 
 ## What it changes
 

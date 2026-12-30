@@ -66,5 +66,9 @@
   "name.invalid": "Use letters, digits, - and _ for the name.",
   "name.taken": "That name is already used.",
   "edit.pasted": "Check the pasted curve, then save it to use it.",
-  "edit.renames": "Renames %1 to %2."
+  "edit.renames": "Renames %1 to %2.",
+  "alert.hot": "The CPU has been at %1 °C for a minute",
+  "alert.hot.body": "Try a faster fan curve or Full speed, and check that the vents are clear.",
+  "alert.offline": "fw-fanctrl stopped responding",
+  "alert.offline.body": "The fans may not follow your curve. Check it with: systemctl status fw-fanctrl"
 }

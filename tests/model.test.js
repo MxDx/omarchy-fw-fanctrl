@@ -119,6 +119,16 @@ for (const bad of ["", "hello", "null", "[]", "{}", '{"a":{"speedCurve":[]}}', '
 const wild = M.parseShared('{"<img src=x>":{"movingAverageInterval":999,"speedCurve":[{"temp":20,"speed":0},{"temp":95,"speed":10}]}}')
 assert.equal(wild.name, "shared"); assert.equal(wild.average, 40); safe(wild.points)
 
+// Alerts
+const fires = steps => { let w = null, out = []; for (const [s, temp] of steps) { w = M.watch(w, 1e12 + s * 1000, temp >= M.HOT, temp < M.COOL); if (w.fire) out.push(s) } return out }
+const every = (from, to, temp) => { const out = []; for (let s = from; s <= to; s += 10) out.push([s, temp]); return out }
+same(fires(every(0, 50, 99)), []); same(fires(every(0, 600, 99)), [60])
+same(fires([...every(0, 50, 99), [55, 90], ...every(60, 110, 99)]), [])
+same(fires([...every(0, 100, 99), ...every(110, 200, 90), ...every(210, 400, 99)]), [60])
+same(fires([...every(0, 100, 99), [110, 60], ...every(120, 400, 99)]), [60, 180])
+same(fires([[0, 99], [3600, 99], [3610, 99]]), [])
+same([M.claim("a", 1000), M.claim("a", 2000), M.claim("b", 2000), M.claim("a", 1000 + M.ALERT_GAP)], [true, false, true, true])
+
 // Sensors
 assert.equal(M.sensorPath("/sys/class/hwmon/hwmon6/temp1_input\n"), "/sys/class/hwmon/hwmon6/temp1_input")
 for (const bad of ["", "/etc/passwd", "/sys/class/hwmon/hwmon6/../x/temp1_input"]) assert.equal(M.sensorPath(bad), "")
