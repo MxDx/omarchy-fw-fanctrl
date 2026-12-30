@@ -56,6 +56,19 @@ assert.equal(M.canDelete(next, "medium-custom"), true); assert.equal(M.canDelete
 const asDefault = JSON.parse(M.withDefault(next, "medium-custom"))
 assert.equal(asDefault.defaultStrategy, "medium-custom"); assert.equal(M.canDelete(asDefault, "medium-custom"), false)
 same(Object.keys(JSON.parse(M.withoutCurve(next, "medium-custom")).strategies), ["lazy", "medium"])
+// Power: a curve each for plugged in and battery
+const both = JSON.parse(M.withPower(config(), "medium", "lazy"))
+assert.equal(both.defaultStrategy, "medium"); assert.equal(both.strategyOnDischarging, "lazy")
+assert.equal(M.parse(reply({}, both)).batteryStrategy, "lazy"); assert.equal(M.parse(reply()).batteryStrategy, "")
+same([JSON.parse(M.withSource(both, true, "medium")), JSON.parse(M.withSource(both, false, "lazy"))].map(c => [c.defaultStrategy, c.strategyOnDischarging]), [["medium", "medium"], ["lazy", "lazy"]])
+assert.equal(M.withSource(config(), true, "lazy"), ""); assert.equal(M.withPower(config(), "medium", "gone"), "")
+assert.equal(JSON.parse(M.withDefault(both, "lazy")).strategyOnDischarging, "")
+const used = JSON.parse(M.withCurve(both, "lazy", "mine", M.draft(lazy))); used.strategyOnDischarging = "mine"
+assert.equal(M.canDelete(used, "mine"), false)
+
+// Reading a value off the graph
+same(M.readAt(lazy, 80.2, 0), { temp: 80, speed: 75 }); same(M.readAt(lazy, 74.1, 1.2), { temp: 75, speed: 50 })
+same(M.readAt(lazy, 5, 1), { temp: 30, speed: 15 }); same(M.readAt(lazy, 140, 1), { temp: 100, speed: 100 })
 const full = config(); for (let i = 0; i < 20; i++) full.strategies["c" + i] = strategy(lazy)
 assert.equal(M.withDefault(full, "medium"), "")
 console.log("model tests passed")

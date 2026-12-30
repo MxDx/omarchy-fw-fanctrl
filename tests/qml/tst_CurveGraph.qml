@@ -53,6 +53,22 @@ Item {
       mouseClick(graph, p.x, p.y, Qt.RightButton)
       compare(graph.curve.length, 4)
     }
+    function test_hoverReadsTheCurve() {
+      graph.editing = false
+      graph.axis = true
+      var bubble = findChild(graph, "bubble")
+      mouseMove(graph, graph.px(70) + 2, 20)
+      tryVerify(function() { return graph.reading !== null })
+      compare(graph.reading.temp, 70); compare(graph.reading.speed, 35); verify(bubble.visible)
+      mouseMove(graph, graph.px(60), 90)
+      compare(graph.reading.temp, 60); compare(graph.reading.speed, 25)
+      for (var t = 30; t <= 100; t += 5) {
+        mouseMove(graph, graph.px(t), 90)
+        verify(bubble.x >= 0 && bubble.x + bubble.width <= graph.width)
+        verify(bubble.y >= 0 && bubble.y + bubble.height <= graph.height)
+      }
+      graph.axis = false
+    }
     function test_readOnlyIgnoresTheMouse() {
       graph.editing = false
       drag(2, 65, 60)

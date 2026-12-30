@@ -29,5 +29,14 @@
   "edit.speed": "Fan speed",
   "edit.hint": "Drag a point to move it. Double-click to add one, right-click to remove one.",
   "edit.savesAs": "Saves as %1, so the original stays as it is.",
-  "failed.size": "No room for another curve. Delete one you no longer use."
+  "failed.size": "No room for another curve. Delete one you no longer use.",
+  "reading": "%1 °C · fan %2%",
+  "axis.temp": "%1°",
+  "axis.speed": "%1%",
+  "power": "Switch with power",
+  "power.on": "%1 plugged in, %2 on battery",
+  "power.off": "The same curve plugged in or on battery",
+  "power.plugged": "Plugged in",
+  "power.battery": "On battery",
+  "curve.assigned": "Selected · %1"
 }

@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell.Io
+import Quickshell.Services.UPower
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -32,14 +33,25 @@ Panel {
   readonly property bool editing: editName !== ""
   readonly property var editPoint: editing ? editPoints[editIndex] || editPoints[0] : null
   readonly property string editTarget: editing && info ? Model.saveName(editName, info.config) : ""
-  // Keyboard/hover row: 0 is the management switch, then one per curve.
+  // Keyboard/hover row: 0 is the management switch, 1 the power switch, then one per curve.
   property int cursorIndex: -1
 
   readonly property var curves: info ? info.curves : []
   readonly property bool controlled: info !== null && info.controlled
   readonly property bool hot: info !== null && info.temperature >= 95
-  readonly property var currentCurve: info ? Model.find(curves, info.strategy) : null
-  readonly property var cursorCurve: cursorIndex > 0 && cursorIndex <= curves.length ? curves[cursorIndex - 1] : null
+  readonly property var cursorCurve: cursorIndex > 1 && cursorIndex <= curves.length + 1 ? curves[cursorIndex - 2] : null
+
+  // Switching with power uses fw-fanctrl's own battery rule, so it goes on
+  // working without the bar. The rule only applies while no curve is forced.
+  readonly property bool byPower: info !== null && info.isDefault && info.batteryStrategy !== ""
+  readonly property bool onBattery: UPower.onBattery
+  // Which power source the list is choosing for.
+  property bool showBattery: false
+  // The curve on the graph: the running one, or the one the chosen source uses.
+  readonly property string shownName: !info ? "" : !byPower ? info.strategy
+    : showBattery ? info.batteryStrategy : info.defaultStrategy
+  readonly property var shownCurve: Model.find(curves, shownName)
+  readonly property bool shownRuns: controlled && info.strategy === shownName
   readonly property string degrees: info ? whole(info.temperature) : ""
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
@@ -95,12 +107,24 @@ Panel {
     }].concat(after))
   }
 
-  // While the built-in control runs, a curve has no effect until fw-fanctrl
-  // resumes. The default is picked by resetting, which keeps its battery rule.
+  // While the built-in control runs, a curve has no effect until fw-fanctrl resumes.
+  function resumed(list) { return controlled ? list : [["resume"]].concat(list) }
+
   function selectCurve(name) {
     if (!info || editing) return
-    var pick = name === info.defaultStrategy ? ["reset"] : ["use", name]
-    run(controlled ? [pick] : [["resume"], pick])
+    if (!byPower) { run(resumed([["use", name]])); return }
+    var battery = showBattery
+    changeConfig(function(config) { return Model.withSource(config, battery, name) }, resumed([["reset"]]))
+  }
+
+  // Starts with the running curve for both sources; turning it off keeps it.
+  function togglePower() {
+    if (!info || editing || info.strategy === "") return
+    var name = info.strategy, on = !byPower
+    showBattery = onBattery
+    changeConfig(function(config) {
+      return on ? Model.withPower(config, name, name) : Model.withDefault(config, name)
+    }, [["reset"]])
   }
 
   function toggleManaged() { if (info && !editing) run([[controlled ? "pause" : "resume"]]) }
@@ -112,13 +136,13 @@ Panel {
   }
 
   function startEdit() {
-    if (!currentCurve || busy) return
-    editPoints = Model.draft(currentCurve.points)
+    if (!shownCurve || busy) return
+    editPoints = Model.draft(shownCurve.points)
     editIndex = Math.max(0, editPoints.length - 2)
     deleteArmed = false
     failure = ""
     cursorIndex = -1
-    editName = currentCurve.name
+    editName = shownCurve.name
   }
 
   function cancelEdit() { editName = ""; editPoints = []; editIndex = 0; deleteArmed = false }
@@ -126,9 +150,12 @@ Panel {
   function saveEdit() {
     if (!editing || busy) return
     var source = editName, name = editTarget, points = editPoints
+    var assign = byPower, battery = showBattery
     cancelEdit()
-    changeConfig(function(config) { return Model.withCurve(config, source, name, points) },
-      controlled ? [["use", name]] : [["resume"], ["use", name]])
+    changeConfig(function(config) {
+      var text = Model.withCurve(config, source, name, points)
+      return text && assign ? Model.withSource(JSON.parse(text), battery, name) : text
+    }, resumed([assign ? ["reset"] : ["use", name]]))
   }
 
   function deleteEdit() {
@@ -155,13 +182,14 @@ Panel {
 
   function activateCursor() {
     if (cursorIndex === 0) toggleManaged()
+    else if (cursorIndex === 1) togglePower()
     else if (cursorCurve) selectCurve(cursorCurve.name)
   }
 
   onOpenedChanged: {
     cursorIndex = -1
     cancelEdit()
-    if (opened) { failure = ""; poll() }
+    if (opened) { failure = ""; showBattery = onBattery; poll() }
   }
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -231,8 +259,9 @@ Panel {
           // Left/right walk the points, up/down change the fan speed.
           if (dx !== 0) root.editIndex = Math.max(0, Math.min(root.editPoints.length - 1, root.editIndex + dx))
           else if (root.editPoint) root.movePoint(root.editIndex, root.editPoint.temp, root.editPoint.speed - dy)
-        } else if (dy !== 0 && root.info)
-          root.cursorIndex = Math.max(0, Math.min(root.curves.length, root.cursorIndex + dy))
+        } else if (dx !== 0 && root.byPower) root.showBattery = dx > 0
+        else if (dy !== 0 && root.info)
+          root.cursorIndex = Math.max(0, Math.min(root.curves.length + 1, root.cursorIndex + dy))
       }
       onActivateRequested: root.editing ? root.saveEdit() : root.activateCursor()
       onCloseRequested: root.editing ? root.cancelEdit() : root.close()
@@ -298,12 +327,12 @@ Panel {
                 fontSize: Style.font.caption
               }
               Action {
-                visible: root.controlled && !root.editing && root.info.strategy !== "" && root.info.strategy !== root.info.defaultStrategy
+                visible: root.controlled && !root.editing && !root.byPower && root.info.strategy !== "" && root.info.strategy !== root.info.defaultStrategy
                 text: strings.t("makeDefault")
                 onClicked: root.makeDefault()
               }
               Action {
-                visible: root.currentCurve !== null && !root.editing
+                visible: root.shownCurve !== null && !root.editing
                 text: strings.t("edit")
                 onClicked: root.startEdit()
               }
@@ -340,7 +369,7 @@ Panel {
           BorderSurface {
             visible: root.info !== null
             width: parent.width
-            implicitHeight: Style.space(root.editing ? 380 : 190)
+            implicitHeight: Style.space(root.editing ? 380 : 220)
             height: implicitHeight
             color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.035)
             borderSpec: Border.none()
@@ -391,6 +420,12 @@ Panel {
               anchors.margins: Style.space(8)
               inset: Style.space(8)
               filled: true
+              axis: true
+              fontFamily: root.fontFamily
+              fontSize: Style.font.caption
+              tempLabel: function(temp) { return strings.t("axis.temp").arg(root.whole(temp)) }
+              speedLabel: function(speed) { return strings.t("axis.speed").arg(root.whole(speed)) }
+              readingLabel: function(temp, speed) { return strings.t("reading").arg(root.whole(temp)).arg(root.whole(speed)) }
               lineWidth: Math.max(2, Style.space(2))
               opacity: root.controlled || root.editing ? 1 : 0.4
               line: root.accent
@@ -401,9 +436,9 @@ Panel {
               onMoved: function(index, temp, speed) { root.movePoint(index, temp, speed) }
               onAdded: function(temp, speed) { root.addPoint(temp, speed) }
               onRemoved: function(index) { root.removePoint(index) }
-              curve: root.editing ? root.editPoints : root.currentCurve ? root.currentCurve.points : []
-              preview: root.cursorCurve && root.cursorCurve !== root.currentCurve ? root.cursorCurve.points : []
-              temperature: root.controlled && !root.editing ? root.info.temperature : -1
+              curve: root.editing ? root.editPoints : root.shownCurve ? root.shownCurve.points : []
+              preview: root.cursorCurve && root.cursorCurve.name !== root.shownName ? root.cursorCurve.points : []
+              temperature: root.shownRuns && !root.editing ? root.info.temperature : -1
               speed: root.info ? root.info.speed : 0
             }
           }
@@ -441,6 +476,21 @@ Panel {
               onHovered: function(isHovered) { root.cursorIndex = isHovered ? 0 : -1 }
               onClicked: root.toggleManaged()
             }
+            Toggle {
+              width: parent.width
+              enabled: root.controlled
+              opacity: enabled ? 1 : 0.5
+              label: strings.t("power")
+              description: root.byPower
+                ? strings.t("power.on").arg(root.info.defaultStrategy).arg(root.info.batteryStrategy)
+                : strings.t("power.off")
+              checked: root.byPower
+              hasCursor: root.cursorIndex === 1
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onHovered: function(isHovered) { root.cursorIndex = isHovered ? 1 : -1 }
+              onClicked: root.togglePower()
+            }
           }
 
           PanelSeparator { visible: root.info !== null && !root.editing; foreground: root.foreground }
@@ -470,6 +520,24 @@ Panel {
               }
             }
 
+            Item {
+              visible: root.byPower
+              width: parent.width
+              implicitHeight: sources.implicitHeight + Style.space(8)
+              ButtonGroup {
+                id: sources
+                options: [
+                  { value: "plugged", label: strings.t("power.plugged") },
+                  { value: "battery", label: strings.t("power.battery") }
+                ]
+                value: root.showBattery ? "battery" : "plugged"
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                fontSize: Style.font.caption
+                onChanged: function(value) { root.showBattery = value === "battery" }
+              }
+            }
+
             // Rows are kept by count, so a refresh does not rebuild them under the pointer.
             Repeater {
               model: root.curves.length
@@ -478,7 +546,7 @@ Panel {
                 id: row
                 required property int index
                 readonly property var entry: root.curves[index] || ({ name: "", points: [] })
-                readonly property bool isCurrent: root.controlled && root.info.strategy === entry.name
+                readonly property bool isCurrent: root.controlled && root.shownName === entry.name
                 readonly property var fullAt: Model.fullSpeedAt(entry.points)
                 readonly property string summary: fullAt === null ? strings.t("curve.gentle")
                   : strings.t("curve.full").arg(root.whole(fullAt))
@@ -488,14 +556,14 @@ Panel {
                 height: implicitHeight
                 foreground: root.foreground
                 current: isCurrent
-                hasCursor: root.cursorIndex === index + 1
+                hasCursor: root.cursorIndex === index + 2
 
                 MouseArea {
                   anchors.fill: parent
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onEntered: root.cursorIndex = row.index + 1
-                  onExited: if (root.cursorIndex === row.index + 1) root.cursorIndex = -1
+                  onEntered: root.cursorIndex = row.index + 2
+                  onExited: if (root.cursorIndex === row.index + 2) root.cursorIndex = -1
                   onClicked: root.selectCurve(row.entry.name)
                 }
 
@@ -525,12 +593,13 @@ Panel {
                   spacing: Style.space(2)
                   Label {
                     width: parent.width
-                    text: row.entry.name === root.info?.defaultStrategy ? strings.t("curve.isDefault").arg(row.entry.name) : row.entry.name
+                    text: !root.byPower && row.entry.name === root.info?.defaultStrategy ? strings.t("curve.isDefault").arg(row.entry.name) : row.entry.name
                     font.bold: true
                   }
                   Label {
                     width: parent.width
-                    text: row.isCurrent ? strings.t("curve.current").arg(row.summary) : row.summary
+                    text: !row.isCurrent ? row.summary
+                      : strings.t(root.shownRuns ? "curve.current" : "curve.assigned").arg(row.summary)
                     color: root.dim
                     font.pixelSize: Style.font.caption
                   }

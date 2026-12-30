@@ -65,6 +65,7 @@ function parse(text) {
     isDefault: raw["default"] === true,
     strategy: known(raw.strategy),
     defaultStrategy: known(data.defaultStrategy),
+    batteryStrategy: data.strategyOnDischarging ? known(data.strategyOnDischarging) : "",
     curves: curves,
     config: data
   }
@@ -172,11 +173,30 @@ function withoutCurve(config, name) {
   return encode(next)
 }
 
+// One curve whatever the power source: fw-fanctrl's battery rule is cleared,
+// or it would replace the default on battery.
 function withDefault(config, name) {
   if (!config || !config.strategies || !config.strategies[name]) return ""
   var next = copy(config)
   next.defaultStrategy = name
+  next.strategyOnDischarging = ""
   return encode(next)
+}
+
+// A curve per power source: fw-fanctrl's default runs when plugged in, and its
+// discharging strategy on battery.
+function withPower(config, plugged, battery) {
+  var all = (config && config.strategies) || {}
+  if (!all[plugged] || !all[battery]) return ""
+  var next = copy(config)
+  next.defaultStrategy = plugged
+  next.strategyOnDischarging = battery
+  return encode(next)
+}
+
+function withSource(config, onBattery, name) {
+  if (!config || !config.strategyOnDischarging) return ""
+  return onBattery ? withPower(config, config.defaultStrategy, name) : withPower(config, name, config.strategyOnDischarging)
 }
 
 // The config in a "print all" reply, or null.
@@ -188,4 +208,12 @@ function configOf(text) {
 // fw-fanctrl can exit 0 and still report an error in its JSON.
 function succeeded(text) {
   try { return JSON.parse(text).status === "success" } catch (e) { return false }
+}
+
+// Where the pointer reads the curve: whole degrees, held to a point when close.
+function readAt(curve, temp, reach) {
+  var t = clamp(temp, LOW, HIGH)
+  for (var i = 0; i < curve.length; i++)
+    if (curve[i].temp > LOW && curve[i].temp <= HIGH && Math.abs(curve[i].temp - temp) <= reach) t = curve[i].temp
+  return { temp: t, speed: Math.floor(speedAt(curve, t)) }
 }

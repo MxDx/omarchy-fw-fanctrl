@@ -11,7 +11,9 @@ kernel's `cros_ec` fan driver, which fails to load on some Framework laptops.
 ## Features
 
 - CPU temperature in the bar, in the theme's urgent color from 95 °C.
-- The current curve with a live marker. Point at another curve to compare it.
+- The current curve with a live marker. Hover the graph to read the fan speed at
+  any temperature, or hover another curve to compare it.
+- **Switch with power**: one curve when plugged in, another on battery.
 - Click a curve to use it, or **Make default** to keep it after a restart.
 - **Edit curve**: drag points, double-click to add one, right-click to remove one.
 - A switch between fw-fanctrl and the laptop's built-in fan control.
@@ -50,7 +52,7 @@ fw-fanctrl and the curves you saved stay as they are.
 | Key | List | Editor |
 | --- | --- | --- |
 | Up / Down | Move between curves | Change the fan speed |
-| Left / Right | | Choose a point |
+| Left / Right | Plugged in / On battery | Choose a point |
 | `[` / `]` | | Lower or raise the temperature |
 | Enter | Use the curve | Save |
 | Esc | Close | Cancel |
@@ -58,9 +60,13 @@ fw-fanctrl and the curves you saved stay as they are.
 ## What it changes
 
 The plugin runs as your user and uses no network. It only runs the `fw-fanctrl`
-command. Saving, deleting or making a curve the default asks the fw-fanctrl
-service to update its own config, `/etc/fw-fanctrl/config.json`, after
-reloading it so that edits made by hand are kept.
+command. Saving or deleting a curve, making one the default, and switching with
+power ask the fw-fanctrl service to update its own config,
+`/etc/fw-fanctrl/config.json`, after reloading it so that edits made by hand
+are kept.
+
+Switching with power uses fw-fanctrl's own `strategyOnDischarging` setting, so it
+keeps working when the shell is not running.
 
 fw-fanctrl accepts at most 4 KB of config at a time, which leaves room for
 about ten extra curves.
