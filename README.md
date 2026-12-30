@@ -1,7 +1,7 @@
 # Fan Control for Omarchy
 
 Pick, compare and edit [fw-fanctrl](https://github.com/TamtamHero/fw-fanctrl)
-fan curves on Framework laptops, with the CPU temperature in the bar.
+fan curves on Framework laptops, with the temperature that drives them in the bar.
 
 ![The panel, and the curve editor](preview.png)
 
@@ -10,7 +10,8 @@ kernel's `cros_ec` fan driver, which fails to load on some Framework laptops.
 
 ## Features
 
-- CPU temperature in the bar, in the theme's urgent color from 95 °C.
+- The hottest sensor's temperature in the bar, in the theme's urgent color from
+  95 °C. That is the one fw-fanctrl follows; the panel shows the CPU beside it.
 - The current curve with a live marker. Hover the graph to read the fan speed at
   any temperature, or hover another curve to compare it.
 - **Switch with power**: one curve when plugged in, another on battery.
@@ -19,7 +20,7 @@ kernel's `cros_ec` fan driver, which fails to load on some Framework laptops.
 - A switch between fw-fanctrl and the laptop's built-in fan control.
 
 Editing one of fw-fanctrl's own curves saves a copy, such as `medium-custom`.
-Curves drawn here never slow down as the CPU gets hotter, and always reach full
+Curves drawn here never slow down as the laptop gets hotter, and always reach full
 speed by 90 °C.
 
 ## Requirements
@@ -59,8 +60,8 @@ fw-fanctrl and the curves you saved stay as they are.
 
 ## What it changes
 
-The plugin runs as your user and uses no network. It only runs the `fw-fanctrl`
-command. Saving or deleting a curve, making one the default, and switching with
+The plugin runs as your user and uses no network. It runs the `fw-fanctrl`
+command and reads the CPU temperature from `/sys/class/hwmon`. Saving or deleting a curve, making one the default, and switching with
 power ask the fw-fanctrl service to update its own config,
 `/etc/fw-fanctrl/config.json`, after reloading it so that edits made by hand
 are kept.

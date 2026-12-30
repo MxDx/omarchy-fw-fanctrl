@@ -52,6 +52,9 @@ Panel {
     : showBattery ? info.batteryStrategy : info.defaultStrategy
   readonly property var shownCurve: Model.find(curves, shownName)
   readonly property bool shownRuns: controlled && info.strategy === shownName
+  // The processor's own sensor. fw-fanctrl follows the hottest one in the
+  // laptop, which can be another part. NaN when it cannot be read.
+  property real cpuTemperature: NaN
   readonly property string degrees: info ? whole(info.temperature) : ""
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
@@ -215,12 +218,25 @@ Panel {
     }
   }
 
+  // hwmon numbers change between boots, so the sensor is looked up by name.
+  Process {
+    running: true
+    command: ["sh", "-c", "for d in /sys/class/hwmon/hwmon*; do case $(cat \"$d/name\") in k10temp|coretemp) echo \"$d/temp1_input\"; break;; esac; done"]
+    stdout: StdioCollector { onStreamFinished: cpuFile.path = Model.sensorPath(text) }
+  }
+  FileView {
+    id: cpuFile
+    printErrors: false
+    onLoaded: root.cpuTemperature = Model.millidegrees(text())
+    onLoadFailed: root.cpuTemperature = NaN
+  }
+
   Timer {
     interval: root.opened ? 2000 : 10000
     running: true
     repeat: true
     triggeredOnStart: true
-    onTriggered: root.poll()
+    onTriggered: { root.poll(); if (cpuFile.path != "") cpuFile.reload() }
   }
 
   component Label: Text {
@@ -402,9 +418,14 @@ Panel {
               anchors.margins: Style.space(14)
               spacing: Style.space(28)
               Reading {
-                label: root.editing ? strings.t("edit.temp") : strings.t("cpu")
+                label: root.editing ? strings.t("edit.temp") : strings.t("hottest")
                 value: (root.editPoint ? root.whole(root.editPoint.temp) : root.degrees) + " °C"
                 tint: root.hot && !root.editing ? root.urgent : root.foreground
+              }
+              Reading {
+                visible: !root.editing && !isNaN(root.cpuTemperature)
+                label: strings.t("cpu")
+                value: visible ? root.whole(root.cpuTemperature) + " °C" : ""
               }
               Reading {
                 label: root.editing ? strings.t("edit.speed") : strings.t("fan")

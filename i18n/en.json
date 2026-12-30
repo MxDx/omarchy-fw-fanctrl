@@ -38,5 +38,6 @@
   "power.off": "The same curve plugged in or on battery",
   "power.plugged": "Plugged in",
   "power.battery": "On battery",
-  "curve.assigned": "Selected · %1"
+  "curve.assigned": "Selected · %1",
+  "hottest": "Hottest sensor"
 }

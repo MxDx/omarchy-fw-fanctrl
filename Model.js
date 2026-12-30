@@ -217,3 +217,14 @@ function readAt(curve, temp, reach) {
     if (curve[i].temp > LOW && curve[i].temp <= HIGH && Math.abs(curve[i].temp - temp) <= reach) t = curve[i].temp
   return { temp: t, speed: Math.floor(speedAt(curve, t)) }
 }
+
+// The CPU sensor file found at start, or "" for anything unexpected.
+function sensorPath(text) {
+  var path = String(text || "").trim()
+  return /^\/sys\/class\/hwmon\/hwmon\d+\/temp1_input$/.test(path) ? path : ""
+}
+
+function millidegrees(text) {
+  var n = parseInt(text, 10)
+  return n > 0 && n < 150000 ? n / 1000 : NaN
+}

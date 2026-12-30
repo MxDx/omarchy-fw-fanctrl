@@ -71,4 +71,10 @@ same(M.readAt(lazy, 80.2, 0), { temp: 80, speed: 75 }); same(M.readAt(lazy, 74.1
 same(M.readAt(lazy, 5, 1), { temp: 30, speed: 15 }); same(M.readAt(lazy, 140, 1), { temp: 100, speed: 100 })
 const full = config(); for (let i = 0; i < 20; i++) full.strategies["c" + i] = strategy(lazy)
 assert.equal(M.withDefault(full, "medium"), "")
+
+// Sensors
+assert.equal(M.sensorPath("/sys/class/hwmon/hwmon6/temp1_input\n"), "/sys/class/hwmon/hwmon6/temp1_input")
+for (const bad of ["", "/etc/passwd", "/sys/class/hwmon/hwmon6/../x/temp1_input"]) assert.equal(M.sensorPath(bad), "")
+assert.equal(M.millidegrees("51750\n"), 51.75); for (const bad of ["", "x", "0", "-5", "999999"]) assert.ok(Number.isNaN(M.millidegrees(bad)))
+
 console.log("model tests passed")
